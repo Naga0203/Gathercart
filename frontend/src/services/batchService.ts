@@ -54,10 +54,21 @@ export const batchService = {
     return res.data.data || [];
   },
 
+  async getPledgeById(participantId: number | string): Promise<BatchParticipant> {
+    const res = await apiClient.get<ApiResponse<BatchParticipant>>(`/batches/pledges/${participantId}`);
+    if (!res.data.data) {
+      throw new Error(res.data.message || 'Pledge not found');
+    }
+    return res.data.data;
+  },
+
   async joinBatch(batchId: number | string, payload: JoinBatchPayload): Promise<BatchParticipant> {
     const res = await apiClient.post<ApiResponse<BatchParticipant>>(`/batches/${batchId}/pledge`, payload);
     if (!res.data.data) {
       throw new Error(res.data.message || 'Failed to confirm pledge');
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('gathercart:orders-updated'));
     }
     return res.data.data;
   },
@@ -69,6 +80,9 @@ export const batchService = {
     if (!res.data.data) {
       throw new Error(res.data.message || 'Failed to update pledge quantity');
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('gathercart:orders-updated'));
+    }
     return res.data.data;
   },
 
@@ -77,6 +91,22 @@ export const batchService = {
     if (!res.data.success) {
       throw new Error(res.data.message || 'Failed to cancel pledge');
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('gathercart:orders-updated'));
+    }
+  },
+
+  async submitPledgePayment(participantId: number | string, utrReference: string): Promise<BatchParticipant> {
+    const res = await apiClient.post<ApiResponse<BatchParticipant>>(`/batches/pledges/${participantId}/pay`, {
+      utrReference,
+    });
+    if (!res.data.data) {
+      throw new Error(res.data.message || 'Failed to verify pledge payment');
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('gathercart:orders-updated'));
+    }
+    return res.data.data;
   },
 };
 

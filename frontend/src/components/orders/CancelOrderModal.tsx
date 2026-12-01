@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AlertTriangle, Clock, CheckCircle2, ShieldAlert } from 'lucide-react';
 import { Modal, Button, Alert } from '../common';
 import { orderService } from '../../services/orderService';
+import { getApiErrorMessage } from '../../utils/apiError';
 import type { Order } from '../../types/order';
 
 export interface CancelOrderModalProps {
@@ -62,8 +63,7 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({
       onSuccess(updatedOrder);
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to cancel order';
-      setError(msg);
+      setError(getApiErrorMessage(err, 'Failed to cancel order'));
     } finally {
       setIsLoading(false);
     }
@@ -126,7 +126,11 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({
             Refund Summary
           </div>
           <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-            <span>Order Total Paid</span>
+            <span>
+              {order.paymentStatus === 'VERIFIED' || order.paymentStatus === 'PAID'
+                ? 'Order Total Paid'
+                : 'Order Total'}
+            </span>
             <span className="font-semibold text-slate-900 dark:text-white">
               ₹{order.finalTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
             </span>

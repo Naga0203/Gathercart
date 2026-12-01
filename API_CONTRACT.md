@@ -1,742 +1,172 @@
 # GatherCart — API Contract
 
-> **Status**: Approved (Phase 0) — Implement starting Phase 1.
+> **Status**: Synchronized & verified against implemented controllers (Phase 9).
 >
-> **Base URL**: `http://localhost:8081/api/v1` (configured via `SERVER_PORT=8081`)
+> **Base URL**: `http://localhost:8081/api/v1` (configured via `SERVER_PORT=8081`; `WebConfig` prefixes all `@RestController` routes except `/` and `/health`).
 >
-> **Content-Type**: `application/json`
+> **Authentication**: Stateless `Authorization: Bearer <jwt>` header (required where marked 🔒).
 
 ---
 
 ## Response Envelope
 
-All API responses use a consistent envelope:
-
+Success response:
 ```json
 {
   "success": true,
   "data": { },
-  "message": "Success",
-  "timestamp": "2026-11-09T10:30:00Z"
+  "message": "Operation succeeded",
+  "timestamp": "2026-12-01T05:45:00Z"
 }
 ```
 
-Error responses:
+Error response (`GlobalExceptionHandler` / `AuthEntryPoint` / `SecurityConfig.accessDeniedHandler`):
 ```json
 {
   "success": false,
   "data": null,
   "message": "Validation failed",
   "errors": [
-    { "field": "email", "message": "Email is already registered" }
+    { "field": "phone", "message": "Please enter a valid 10 to 20 digit mobile number" }
   ],
-  "timestamp": "2026-11-09T10:30:00Z"
+  "timestamp": "2026-12-01T05:45:00Z"
 }
 ```
 
-Paginated responses wrap `data` in:
+Paginated `PageResponse<T>` inside `data`:
 ```json
 {
   "content": [ ],
   "page": 0,
   "size": 12,
-  "totalElements": 42,
-  "totalPages": 4
+  "totalElements": 6,
+  "totalPages": 1
 }
 ```
 
----
-
-## Common HTTP Status Codes
+### HTTP Status Codes
 
 | Code | Meaning |
-|------|---------|
-| 200 | Success |
-| 201 | Created |
-| 400 | Bad Request / Validation Error |
-| 401 | Unauthorized (not authenticated) |
-| 403 | Forbidden (insufficient role) |
-| 404 | Resource Not Found |
-| 409 | Conflict (duplicate registration, batch full) |
-| 422 | Unprocessable Entity (business rule violation) |
-| 500 | Internal Server Error |
+|---|---|
+| `200` | OK |
+| `201` | Created (`register`, `createAddress`, `joinBatch`, `addToCart`, `checkout`, `createSuggestion`, admin `createProduct`/`createBatch`) |
+| `400` | Validation error (`errors` list), malformed JSON (`Invalid request payload format`), missing query param, or invalid path variable type (`Invalid parameter 'id'`) |
+| `401` | Missing/expired/invalid JWT, inactive user token, or invalid login credentials |
+| `403` | Insufficient role (`CUSTOMER` calling `/admin/**`) or cross-user pledge access (`Access denied. Insufficient permissions.`) |
+| `404` | Resource not found or hidden cross-user `orders`/`addresses` lookup |
+| `405` | HTTP method not supported for route |
+| `409` | Unique/data integrity constraint violation (`email`/`phone` already exists) |
+| `422` | Business rule violation (`BusinessException`: inactive product checkout, expired payment window, batch full, household limit exceeded, duplicate pledge) |
+| `500` | Unexpected internal error (sanitized generic message, no stack trace leaked) |
 
 ---
 
-## 1. Authentication APIs
+## 1. System & Health APIs
 
-### POST `/auth/register`
-**Purpose**: Register a new user and associate with a cluster.
-
-**Request**:
-```json
-{
-  "fullName": "Ananya Sharma",
-  "phone": "+919876543210",
-  "email": "ananya.sharma@example.com",
-  "password": "securePass123",
-  "clusterId": 1,
-  "addressLine1": "Flat 402, Lotus Residency",
-  "addressLine2": "5th Cross, Indiranagar, Bengaluru – 560038",
-  "handoverPreference": "COMMUNITY_PICKUP",
-  "preferredPickupNodeId": 1,
-  "agreedToTerms": true
-}
-```
-
-**Validation**:
-- `fullName`: required, 2–150 chars
-- `phone`: required, valid Indian mobile with country code, unique
-- `email`: required, valid email format, unique
-- `password`: required, min 8 chars
-- `clusterId`: required, must exist
-- `addressLine1`: required
-- `handoverPreference`: required, one of `COMMUNITY_PICKUP`, `GUARD_DESK`
-- `agreedToTerms`: must be `true`
-
-**Response** `201`:
-```json
-{
-  "id": 1,
-  "fullName": "Ananya Sharma",
-  "email": "ananya.sharma@example.com",
-  "phone": "+919876543210",
-  "clusterName": "Indiranagar",
-  "handoverPreference": "COMMUNITY_PICKUP",
-  "token": "eyJhbGciOiJIUzI1NiJ9..."
-}
-```
-
-**Errors**: `409` email/phone exists, `400` validation.
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/` | Public | Root metadata (`application`, `status`, `version`, `health`, `timestamp`) |
+| `GET` | `/health` or `/api/v1/health` | Public | Live server + PostgreSQL JDBC connectivity check |
 
 ---
 
-### POST `/auth/login`
-**Purpose**: Authenticate a user.
+## 2. Authentication & User Profile (`/auth`)
 
-**Request**:
-```json
-{
-  "email": "ananya.sharma@example.com",
-  "password": "securePass123"
-}
-```
-
-**Response** `200`:
-```json
-{
-  "id": 1,
-  "fullName": "Ananya Sharma",
-  "email": "ananya.sharma@example.com",
-  "role": "CUSTOMER",
-  "clusterName": "Indiranagar",
-  "token": "eyJhbGciOiJIUzI1NiJ9..."
-}
-```
-
-**Errors**: `401` invalid credentials, `403` account deactivated.
+| Method | Endpoint | Auth | Request Body / Notes | Status |
+|---|---|---|---|---|
+| `POST` | `/auth/register` | Public | `RegisterRequest`: `fullName` (2–150), `phone` (`^\+?[0-9\s-]{10,20}$`), `email` (max 255), `password` (8–100), optional `clusterId`/`addressLine1`/`addressLine2`/`handoverPreference`/`preferredPickupNodeId`, `agreedToTerms` (`true`) | `201` |
+| `POST` | `/auth/login` | Public | `LoginRequest`: `{ email, password }` → `AuthResponse` (`id`, `fullName`, `email`, `phone`, `role`, `clusterName`, `token`) | `200` |
+| `POST` | `/auth/logout` | 🔒 | Stateless client token discard acknowledgment *(shortcut without server blacklist)* | `200` |
+| `GET` | `/auth/me` | 🔒 | Returns `UserProfileResponse` (omits `passwordHash`) | `200` |
+| `PUT` | `/auth/profile` | 🔒 | `UpdateProfileRequest`: `{ fullName, phone }` → `UserProfileResponse` | `200` |
 
 ---
 
-### POST `/auth/logout`
-**Purpose**: Invalidate the current token. 🔒
+## 3. Categories & Products (`/categories`, `/products`, `/admin/products`)
 
-**Response** `200`: `{ "message": "Logged out successfully" }`
-
----
-
-### GET `/auth/me`
-**Purpose**: Get current authenticated user info. 🔒
-
-**Response** `200`:
-```json
-{
-  "id": 1,
-  "fullName": "Ananya Sharma",
-  "email": "ananya.sharma@example.com",
-  "phone": "+919876543210",
-  "role": "CUSTOMER",
-  "clusterId": 1,
-  "clusterName": "Indiranagar",
-  "handoverPreference": "COMMUNITY_PICKUP",
-  "penaltyCount": 0,
-  "defaultAddress": {
-    "addressLine1": "Flat 402, Lotus Residency",
-    "addressLine2": "5th Cross, Indiranagar – 560038"
-  }
-}
-```
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| `GET` | `/categories` | Public | List active `CategoryResponse` items |
+| `GET` | `/products` | Public | Query params: `categoryId`, `search`, `page` (0), `size` (12), `sortBy` (`id`), `sortDir` (`desc`) → `PageResponse<ProductSummaryResponse>` |
+| `GET` | `/products/{id}` | Public | Returns `ProductDetailResponse` (with `images` gallery & `coopProfile`); invalid non-numeric `id` returns `400` |
+| `POST` | `/admin/products` | 🔒 ADMIN | `CreateProductRequest` → `201 ProductDetailResponse` |
+| `PUT` | `/admin/products/{id}` | 🔒 ADMIN | `UpdateProductRequest` → `200 ProductDetailResponse` |
+| `DELETE` | `/admin/products/{id}` | 🔒 ADMIN | Soft-deactivates product (`isActive = false`) |
 
 ---
 
-## 2. Cluster APIs
+## 4. Group Purchases & Pledges (`/batches` or `/group-purchases`)
 
-### GET `/clusters/{id}`
-**Purpose**: Get cluster details.
+All endpoints under `/batches` also respond under the `/group-purchases` alias.
 
-**Response** `200`:
-```json
-{
-  "id": 1,
-  "name": "Indiranagar",
-  "displayName": "Indiranagar Buying Circle #560038",
-  "pincode": "560038",
-  "city": "Bengaluru",
-  "participatingFamilies": 248,
-  "totalSavings": 142800.00,
-  "nextDeliveryDate": "2026-11-13T16:00:00",
-  "pickupNodes": [
-    { "id": 1, "name": "Indiranagar Club – Gate 2", "isDefault": true, "deliveryFee": 0.00 }
-  ]
-}
-```
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| `GET` | `/batches` | Public | Query params: `status` (`OPEN`, `CONFIRMED`, etc.), `filter` (text search), `categoryId`, `Pageable`. SQL-paginated `PageResponse<GroupPurchaseResponse>`. `recentParticipants` omit sensitive fields (`commitmentCode`, `utrReference`, `pickupPin`). |
+| `GET` | `/batches/{id}` | Public | Full `GroupPurchaseResponse` with progress & redacted recent participants |
+| `GET` | `/batches/by-product/{productId}` | Public | Returns active batch for product (or auto-creates a fallback `OPEN` batch for an active product using unique `HYD-{productId}-{uuid4}` code) |
+| `GET` | `/batches/{id}/participants` | Public | Returns active/pending/paid `GroupParticipantResponse` entries with `commitmentCode`, `utrReference`, and `pickupPin` nulled for privacy |
+| `GET` | `/batches/my-pledges` | 🔒 | Authenticated user's own pledges (includes `commitmentCode`, `utrReference`, `pickupPin`) |
+| `POST` | `/batches/{id}/pledge` | 🔒 | `JoinGroupRequest` (`quantity >= 1`) → `201 GroupParticipantResponse`; checks active pledge uniqueness, batch capacity, and per-phone household limit (`GROUP_PURCHASE.household_limit`) |
+| `PATCH` | `/batches/pledges/{participantId}` | 🔒 | `UpdatePledgeQuantityRequest` (`quantity >= 1`) → `200`; owner-only while batch is `OPEN` (`403` on non-owner) |
+| `DELETE` | `/batches/pledges/{participantId}` | 🔒 | Cancels owner's pledge, restores `current_quantity`, and reverts `CONFIRMED` batch to `OPEN` if before deadline |
+| `GET` | `/batches/pledges/{participantId}` | 🔒 | Owner-only pledge detail with PIN/UTR (`403` for other users) |
+| `POST` | `/batches/pledges/{participantId}/pay` | 🔒 | `SubmitUtrRequest` (`^\d{12}$`) → verifies owner (`403`), enforces `PAYMENT_PENDING` status & non-expired `paymentDueAt` (`422`), persists UTR & issues `PKP-xxxx` pickup PIN |
+| `POST` | `/batches` | 🔒 ADMIN | `CreateGroupPurchaseRequest` → `201 GroupPurchaseResponse` |
 
 ---
 
-### GET `/clusters/{id}/stats`
-**Purpose**: Stat banner data.
+## 5. Shopping Cart & Pricing (`/cart`)
 
-**Response** `200`:
-```json
-{
-  "participatingFamilies": 248,
-  "totalSavingsThisMonth": 142800.00,
-  "nextDeliveryDate": "2026-11-13T16:00:00",
-  "nextDeliveryLabel": "Thursday 4 PM"
-}
-```
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| `GET` | `/cart` | 🔒 | Returns `CartResponse` with calculated line totals, discounts, delivery fee, and `finalEstimatedTotal` |
+| `POST` | `/cart/items` | 🔒 | `AddToCartRequest` (`productId`, `quantity >= 1`) → `201 CartResponse` |
+| `PUT` | `/cart/items/{itemId}` | 🔒 | `UpdateCartItemRequest` (`quantity >= 1`) → `200 CartResponse` |
+| `DELETE` | `/cart/items/{itemId}` | 🔒 | Removes cart item → `200 CartResponse` |
+| `DELETE` | `/cart` | 🔒 | Clears all items in user cart → `200 CartResponse` |
+| `PUT` | `/cart/fulfillment` | 🔒 | `UpdateFulfillmentRequest` (`fulfillmentType`: `STORE_PICKUP` \| `HOME_DELIVERY`, optional `deliveryAddress`) → `200 CartResponse` |
 
----
-
-## 3. Category APIs
-
-### GET `/categories`
-**Purpose**: List all active categories.
-
-**Response** `200`:
-```json
-[
-  { "id": 1, "name": "Rice & Grains", "icon": "🌾" },
-  { "id": 2, "name": "Cold Pressed Oils", "icon": "🫒" },
-  { "id": 3, "name": "Pulses & Dals", "icon": "🫘" },
-  { "id": 4, "name": "Dry Fruits", "icon": "🥜" }
-]
-```
+**Pricing Rules (`PricingCalculationService`)**:
+- Volume discount tiers: `0%` for qty 1–4; `4.0% + (qty - 5) * 0.8%` for qty 5–25 (reaching `20.0%` at 25 units), clamped at vendor floor `vendorCostPrice * 1.05` (fallback `0.70 * mrp * 1.05`).
+- Delivery fee: `₹0.00` for `STORE_PICKUP`; `₹40.00 + sum(quantity * unitWeightKg * ₹10.00)` for `HOME_DELIVERY`.
 
 ---
 
-## 4. Product APIs
+## 6. Orders & Payments (`/orders`)
 
-### GET `/products`
-**Purpose**: List all active products (paginated).
-
-**Query Parameters**: `categoryId`, `search`, `page` (default 0), `size` (default 12).
-
-**Response** `200`:
-```json
-{
-  "content": [
-    {
-      "id": 1,
-      "name": "Sona Masoori Raw Rice",
-      "description": "Aged 12 Months • Direct from Raichur Mills",
-      "unitLabel": "10 kg bag",
-      "mrp": 850.00,
-      "groupPrice": 649.00,
-      "savingsAmount": 201.00,
-      "savingsPercent": 24,
-      "imageUrl": "https://...",
-      "categoryId": 1,
-      "categoryName": "Rice & Grains"
-    }
-  ],
-  "page": 0, "size": 12, "totalElements": 6, "totalPages": 1
-}
-```
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| `POST` | `/orders/checkout` | 🔒 | Validates active products, snapshots cart pricing & delivery fee into `customer_order`/`customer_order_item`, clears cart → `201 OrderResponse` (`GC-ORD-...`) |
+| `GET` | `/orders` | 🔒 | Lists authenticated user's orders newest-first (`@EntityGraph` eager items + products) |
+| `GET` | `/orders/{id}` | 🔒 | Owner-scoped `OrderResponse` (`404` if order belongs to another user or doesn't exist) |
+| `POST` | `/orders/{id}/cancel` | 🔒 | Optional `CancelOrderRequest` (`{ reason }`); ₹0 fee within 2 hours of creation, ₹50.00 fee (paid) or ₹35.00 fee (unpaid) after 2 hours |
+| `POST` | `/orders/{id}/pay` | 🔒 | `SubmitUtrRequest` (`utrReference`: 12 digits) → sets `paymentStatus = "VERIFIED"`, `status = CONFIRMED` (if `PLACED`), generates `pickupPin` (`PKP-xxxx`) |
 
 ---
 
-### GET `/products/{id}`
-**Purpose**: Full product details with co-op profile, quality specs, images.
+## 7. Saved Addresses (`/addresses`)
 
-**Response** `200`:
-```json
-{
-  "id": 1,
-  "name": "Sona Masoori Raw Rice (Aged 12 Months)",
-  "description": "10 kg Food-Grade Cotton Lined Bag • Direct Mill Sourced",
-  "detailedDescription": "This batch is authentic...",
-  "unitLabel": "10 kg bag",
-  "unitWeightKg": 10.0,
-  "mrp": 850.00,
-  "groupPrice": 649.00,
-  "savingsAmount": 201.00,
-  "savingsPercent": 24,
-  "imageUrl": "https://...",
-  "images": [
-    { "id": 1, "imageUrl": "https://...", "isVerified": true }
-  ],
-  "categoryId": 1,
-  "categoryName": "Rice & Grains",
-  "isLabVerified": false,
-  "isPesticideTested": true,
-  "harvestDate": "Nov 2023",
-  "moistureLevel": "< 11.8%",
-  "grainType": "Medium Raw",
-  "processing": "Zero Wax, Single polish",
-  "coopProfile": {
-    "id": 1,
-    "coopIdCode": "KA-RAI-048",
-    "name": "Raichur Farmer Producer Co-operative",
-    "location": "Tungabhadra Basin, Raichur District, Karnataka",
-    "isVerified": true
-  }
-}
-```
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| `GET` | `/addresses` | 🔒 | Lists up to 5 addresses belonging to authenticated user |
+| `POST` | `/addresses` | 🔒 | `AddressRequest` (`label`, `addressLine1`, `addressLine2`, `pincode` `^[0-9]{5,10}$`, `isDefault`) → `201 AddressResponse` |
+| `PUT` | `/addresses/{id}` | 🔒 | Owner-scoped update (`404` if not owned by caller) |
+| `DELETE` | `/addresses/{id}` | 🔒 | Owner-scoped delete (`404` if not owned by caller) |
 
 ---
 
-## 5. Batch / Offer APIs
+## 8. Bulk Pool Suggestions (`/pool-suggestions`)
 
-### GET `/batches`
-**Purpose**: List active batches with product info and progress.
-
-**Query Parameters**: `clusterId` (required), `categoryId`, `status` (default OPEN), `filter` (`ending_soon` | `almost_there`), `page`, `size`.
-
-**Response** `200`:
-```json
-{
-  "content": [
-    {
-      "id": 1,
-      "batchCode": "IND-409",
-      "product": {
-        "id": 1,
-        "name": "Sona Masoori Raw Rice",
-        "description": "Aged 12 Months • Direct from Raichur Mills",
-        "unitLabel": "10 kg bag",
-        "mrp": 850.00,
-        "groupPrice": 649.00,
-        "savingsAmount": 201.00,
-        "savingsPercent": 24,
-        "imageUrl": "https://..."
-      },
-      "targetQuantity": 25,
-      "currentQuantity": 23,
-      "remainingQuantity": 2,
-      "progressPercent": 92,
-      "householdLimit": 3,
-      "status": "OPEN",
-      "deadline": "2026-11-10T08:30:00",
-      "paymentWindowMins": 10,
-      "isFreeDelivery": true,
-      "userPledge": {
-        "pledgeId": 5,
-        "quantity": 2,
-        "status": "ACTIVE"
-      },
-      "contextMessage": "Group goal almost reached! Fast locking"
-    }
-  ]
-}
-```
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| `POST` | `/pool-suggestions` | Public (attaches user if logged in) | `BulkPoolSuggestionRequest` (`productName`, `category`, `clusterName`, `notes`, `contactPhone`) → `201 BulkPoolSuggestionResponse` |
+| `GET` | `/pool-suggestions/mine` | 🔒 | Lists authenticated user's submitted pool suggestions |
 
 ---
 
-### GET `/batches/{id}`
-**Purpose**: Full batch details.
+## Phase 0 Draft Endpoints Deferred / Consolidated
 
-**Response** `200`:
-```json
-{
-  "id": 1,
-  "batchCode": "IND-409",
-  "product": { "..." },
-  "cluster": { "id": 1, "name": "Indiranagar" },
-  "pickupNode": { "id": 1, "name": "Indiranagar Club – Gate 2", "..." },
-  "targetQuantity": 25,
-  "currentQuantity": 23,
-  "remainingQuantity": 2,
-  "progressPercent": 92,
-  "householdLimit": 3,
-  "status": "OPEN",
-  "deadline": "2026-11-10T08:30:00",
-  "paymentWindowMins": 10,
-  "paymentDeadline": null,
-  "totalWeightKg": 250,
-  "isFreeDelivery": true,
-  "recentParticipants": [
-    { "displayName": "Priya M.", "quantity": 2, "location": "6th Main", "joinedAgo": "18m ago" }
-  ],
-  "totalHouseholds": 14,
-  "userPledge": null,
-  "leadOrganiser": "Suresh K. (12th Main)"
-}
-```
-
----
-
-### GET `/batches/{id}/participants`
-**Purpose**: Batch participants for quota pool display. 🔒
-
-**Response** `200`:
-```json
-[
-  { "displayName": "Priya M.", "initials": "PM", "quantity": 2, "isCurrentUser": false },
-  { "displayName": "You (An...)", "initials": "A", "quantity": 1, "isCurrentUser": true }
-]
-```
-
----
-
-## 6. Pledge APIs
-
-### POST `/pledges`
-**Purpose**: Create a pledge (join a batch). 🔒
-
-**Request**:
-```json
-{
-  "batchId": 1,
-  "quantity": 2
-}
-```
-
-**Validation**:
-- `batchId`: required, batch must be OPEN, not past deadline
-- `quantity`: required, ≥ 1, ≤ `batch.householdLimit`
-- Batch must have capacity: `current_quantity + quantity ≤ target_quantity`
-- User must not already have a pledge in this batch
-- **Phone limit**: Sum of all pledges with same phone in this batch must not exceed `householdLimit`
-
-**Response** `201`:
-```json
-{
-  "id": 5,
-  "commitmentCode": "NB-CMT-102-RICE",
-  "batchId": 1,
-  "batchCode": "IND-409",
-  "quantity": 2,
-  "unitPrice": 649.00,
-  "totalAmount": 1298.00,
-  "mrpTotal": 1700.00,
-  "savings": 402.00,
-  "savingsPercent": 24,
-  "status": "ACTIVE",
-  "pledgedAt": "2026-11-09T10:30:00",
-  "batchAutoConfirmed": false,
-  "paymentDeadline": null
-}
-```
-
-> [!IMPORTANT]
-> If this pledge causes `current_quantity == target_quantity`, the batch auto-closes. The response includes `batchAutoConfirmed: true` and `paymentDeadline` set to `NOW() + payment_window_mins`. All pledgers in the batch transition to `PAYMENT_PENDING`.
-
-**Errors**: `409` already pledged / batch full, `422` exceeds household limit / phone limit / batch not open.
-
----
-
-### PATCH `/pledges/{id}/quantity`
-**Purpose**: Modify pledge quantity (increase or decrease). 🔒 Owner only.
-
-**Request**:
-```json
-{
-  "quantity": 3
-}
-```
-
-**Validation**: Same capacity/limit checks as creation. Only while `pledge.status = ACTIVE` and `batch.status = OPEN`.
-
-**Response** `200`: Updated pledge object (same as POST response format).
-
-**Errors**: `422` batch locked / exceeds limit, `403` not owner.
-
----
-
-### DELETE `/pledges/{id}`
-**Purpose**: Cancel a pledge. 🔒 Owner only.
-
-**Validation**:
-- Allowed when pledge is `ACTIVE` (batch OPEN) or `PAYMENT_PENDING` (batch CONFIRMED, before paying)
-- If cancelled from `PAYMENT_PENDING`, batch `current_quantity` decreases and batch may revert to `OPEN` if before deadline
-
-**Response** `200`:
-```json
-{
-  "message": "Pledge cancelled successfully",
-  "batchReopened": true
-}
-```
-
-**Errors**: `422` pledge already paid, `403` not owner.
-
----
-
-## 7. My Orders APIs
-
-### GET `/orders`
-**Purpose**: Current user's pledges/orders. 🔒
-
-**Query Parameters**: `status` — `active` | `completed` | `cancelled`
-
-**Response** `200`:
-```json
-{
-  "summary": {
-    "lifetimeSavings": 4280.00,
-    "batchesCompleted": 6,
-    "activeCommitments": 2,
-    "collectiveWeightKg": 60
-  },
-  "pledges": [
-    {
-      "id": 5,
-      "commitmentCode": "NB-CMT-102-GHEE",
-      "batch": {
-        "batchCode": "IND-398",
-        "status": "CONFIRMED",
-        "currentQuantity": 15,
-        "targetQuantity": 15,
-        "progressPercent": 100,
-        "paymentDeadline": "2026-11-09T14:10:00"
-      },
-      "product": {
-        "name": "A2 Gir Cow Bilona Ghee (1 L Glass Jar)",
-        "imageUrl": "https://...",
-        "farmSource": "Saurashtra Organic Dairy Co-op, Rajkot"
-      },
-      "quantity": 1,
-      "totalAmount": 1850.00,
-      "mrpTotal": 2400.00,
-      "savings": 550.00,
-      "status": "PAYMENT_PENDING",
-      "pledgedAt": "2026-10-20T18:40:00",
-      "paymentDueAt": "2026-11-09T14:10:00",
-      "paymentRemainingSeconds": 287,
-      "hubPickup": {
-        "nodeName": "Indiranagar Club Gate 2",
-        "dispatchDate": "Wed, 2:00 PM",
-        "hubLead": "Suresh M. (Apt 402)"
-      },
-      "isActionRequired": true,
-      "actionMessage": "Batch Quota Full! Action Required"
-    }
-  ]
-}
-```
-
-> [!NOTE]
-> `paymentRemainingSeconds` is computed server-side to avoid client clock drift. Frontend renders a live countdown from this value.
-
----
-
-### GET `/orders/{pledgeId}`
-**Purpose**: Detailed order view with lifecycle. 🔒 Owner only.
-
-**Response** `200`:
-```json
-{
-  "pledgeId": 5,
-  "commitmentCode": "NB-CMT-102-GHEE",
-  "status": "PAYMENT_PENDING",
-  "pledgedAt": "2026-10-20T18:40:00",
-  "product": { "..." },
-  "batch": {
-    "batchCode": "IND-398",
-    "status": "CONFIRMED",
-    "currentQuantity": 15,
-    "targetQuantity": 15,
-    "paymentDeadline": "2026-11-09T14:10:00",
-    "paymentWindowMins": 10
-  },
-  "quantity": 1,
-  "totalAmount": 1850.00,
-  "platformFee": 0.00,
-  "deliveryFee": 0.00,
-  "savings": 550.00,
-  "paymentRemainingSeconds": 287,
-  "lifecycle": [
-    { "step": 1, "title": "Zero-Cost Family Pledge", "status": "COMPLETED", "date": "Oct 20, 06:40 PM" },
-    { "step": 2, "title": "Neighbourhood Quota Met", "status": "COMPLETED", "date": "Today, 10:12 AM" },
-    { "step": 3, "title": "Direct UPI Settlement", "status": "ACTION_REQUIRED", "dueBy": "10:20 AM", "remainingSeconds": 287 },
-    { "step": 4, "title": "Dispatch & Hub Self-Pickup", "status": "PENDING", "estimatedDate": "Wed, Oct 25" }
-  ],
-  "paymentInfo": {
-    "amount": 1850.00,
-    "coopVpa": "coop.saurashtra@okhdfcbank",
-    "merchantName": "Saurashtra Organic Dairy Co-op",
-    "qrCodeUrl": "https://...",
-    "paymentDeadline": "2026-11-09T14:10:00"
-  },
-  "pickupNode": { "..." },
-  "coordinator": {
-    "name": "Suresh M.",
-    "address": "Apartment 402, Oakwood Greens",
-    "phone": "+919845011223",
-    "role": "Verified Volunteer Cluster Lead"
-  },
-  "participants": [ "..." ]
-}
-```
-
----
-
-## 8. Payment APIs
-
-### POST `/payments`
-**Purpose**: Submit UPI payment UTR for verification. 🔒
-
-**Request**:
-```json
-{
-  "pledgeId": 5,
-  "utrReference": "429810239410"
-}
-```
-
-**Validation**:
-- `pledgeId`: required, must belong to current user, status must be `PAYMENT_PENDING`
-- `utrReference`: required, exactly 12 digits
-- Payment window must not have expired
-
-**Response** `200`:
-```json
-{
-  "paymentId": 10,
-  "pledgeId": 5,
-  "amount": 1850.00,
-  "utrReference": "429810239410",
-  "status": "VERIFIED",
-  "verifiedAt": "2026-11-09T11:00:00",
-  "pickupTokenGenerated": true
-}
-```
-
-**Errors**: `422` pledge not in PAYMENT_PENDING / window expired, `400` invalid UTR format.
-
----
-
-## 9. Pickup Token APIs
-
-### GET `/pickup-tokens/{pledgeId}`
-**Purpose**: Get pickup token for a paid pledge. 🔒 Owner only.
-
-**Response** `200`:
-```json
-{
-  "id": 3,
-  "pledgeId": 5,
-  "commitmentCode": "NB-CMT-102-GHEE",
-  "status": "ACTIVE",
-  "qrCodeData": "...",
-  "manualPin": "PKP–9842",
-  "tamperSealId": "GHEE-8419",
-  "pickupWindowStart": "2026-11-09T14:00:00",
-  "pickupWindowEnd": "2026-11-09T19:30:00",
-  "paymentSummary": {
-    "method": "UPI",
-    "utrReference": "429810239410",
-    "amount": 1850.00,
-    "coopName": "Saurashtra Co-op"
-  },
-  "allocatedItem": {
-    "product": { "..." },
-    "quantity": 1,
-    "bulkPrice": 1850.00,
-    "freightFee": 0.00,
-    "collectiveSaving": 550.00,
-    "totalSettled": 1850.00
-  },
-  "pickupNode": { "..." },
-  "coordinator": { "..." },
-  "inspectionProtocol": [
-    { "step": 1, "title": "Inspect Glass Jar Seal", "description": "..." },
-    { "step": 2, "title": "Confirm Weight & Tag", "description": "..." },
-    { "step": 3, "title": "Volunteer Scan Out", "description": "..." }
-  ]
-}
-```
-
-**Errors**: `404` no token yet (payment not verified), `403` not owner.
-
----
-
-## 10. Admin APIs (MVP — No Admin UI)
-
-### POST `/admin/products` — 🔒 ADMIN
-Create a product.
-
-### PUT `/admin/products/{id}` — 🔒 ADMIN
-Update a product.
-
-### POST `/admin/batches` — 🔒 ADMIN
-Create a new batch/offer.
-
-**Request**:
-```json
-{
-  "productId": 1,
-  "clusterId": 1,
-  "pickupNodeId": 1,
-  "targetQuantity": 25,
-  "householdLimit": 3,
-  "deadline": "2026-11-15T14:00:00",
-  "paymentWindowMins": 10,
-  "isFreeDelivery": true
-}
-```
-
-### PATCH `/admin/batches/{id}/status` — 🔒 ADMIN
-Transition batch status (DISPATCHED, DELIVERED, CANCELLED).
-
-### POST `/admin/categories` — 🔒 ADMIN
-Create a category.
-
-### POST `/admin/coop-profiles` — 🔒 ADMIN
-Create a co-op profile.
-
----
-
-## 11. System APIs
-
-### GET `/health`
-**Purpose**: Health check (no auth).
-
-**Response** `200`:
-```json
-{ "status": "UP", "timestamp": "2026-11-09T10:30:00Z" }
-```
-
----
-
-## API Summary Table
-
-| Method | Endpoint | Auth | Purpose |
-|--------|----------|------|---------|
-| POST | `/auth/register` | — | Register |
-| POST | `/auth/login` | — | Login |
-| POST | `/auth/logout` | 🔒 | Logout |
-| GET | `/auth/me` | 🔒 | Current user |
-| GET | `/clusters/{id}` | — | Cluster info |
-| GET | `/clusters/{id}/stats` | — | Cluster stats |
-| GET | `/categories` | — | List categories |
-| GET | `/products` | — | List products |
-| GET | `/products/{id}` | — | Product detail |
-| GET | `/batches` | — | List offers |
-| GET | `/batches/{id}` | — | Offer detail |
-| GET | `/batches/{id}/participants` | 🔒 | Batch participants |
-| POST | `/pledges` | 🔒 | Create pledge |
-| PATCH | `/pledges/{id}/quantity` | 🔒 | Modify quantity |
-| DELETE | `/pledges/{id}` | 🔒 | Cancel pledge |
-| GET | `/orders` | 🔒 | My orders |
-| GET | `/orders/{pledgeId}` | 🔒 | Order detail |
-| POST | `/payments` | 🔒 | Submit payment |
-| GET | `/pickup-tokens/{pledgeId}` | 🔒 | Pickup token |
-| GET | `/health` | — | Health check |
-| POST | `/admin/products` | 🔒 ADMIN | Create product |
-| PUT | `/admin/products/{id}` | 🔒 ADMIN | Update product |
-| POST | `/admin/batches` | 🔒 ADMIN | Create batch |
-| PATCH | `/admin/batches/{id}/status` | 🔒 ADMIN | Update batch status |
-| POST | `/admin/categories` | 🔒 ADMIN | Create category |
-| POST | `/admin/coop-profiles` | 🔒 ADMIN | Create co-op |
+The following early Phase 0 draft endpoints were intentionally replaced or deferred post-MVP:
+- `/clusters/{id}` and `/clusters/{id}/stats`: Replaced by inline cluster labels/seed data (`DataInitializer`).
+- Separate `/payments` and `/pickup-tokens/{pledgeId}` controllers: Consolidated into `/orders/{id}/pay` and `/batches/pledges/{participantId}/pay`, returning persistent `utrReference` and `pickupPin` fields rendered by `PickupTokenPage`.
+- `/admin/batches/{id}/status`, `/admin/categories`, `/admin/coop-profiles`: Deferred post-MVP.

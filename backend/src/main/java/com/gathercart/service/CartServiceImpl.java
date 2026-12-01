@@ -27,7 +27,10 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -80,8 +83,12 @@ public class CartServiceImpl implements CartService {
                 throw new BusinessException("Maximum allowed quantity for '" + product.getName() + "' is " + maxAllowed);
             }
 
-            Long activeGroupPurchaseId = findActiveGroupPurchase(product.getId())
+            Long activeGroupPurchaseId = groupPurchaseRepository.findActiveByProductIds(List.of(product.getId())).stream()
+                    .filter(b -> b.getStatus() == GroupPurchaseStatus.OPEN
+                            && b.getDeadline() != null
+                            && b.getDeadline().isAfter(LocalDateTime.now()))
                     .map(GroupPurchase::getId)
+                    .findFirst()
                     .orElse(null);
 
             CartItem newItem = CartItem.builder()
@@ -176,20 +183,30 @@ public class CartServiceImpl implements CartService {
         return 25;
     }
 
-    private Optional<GroupPurchase> findActiveGroupPurchase(Long productId) {
-        List<GroupPurchase> activeBatches = groupPurchaseRepository.findActiveByProductId(productId);
-        LocalDateTime now = LocalDateTime.now();
-        return activeBatches.stream()
-                .filter(b -> b.getStatus() == GroupPurchaseStatus.OPEN && b.getDeadline().isAfter(now))
-                .findFirst();
-    }
-
     private CartResponse mapToCartResponse(Cart cart) {
         List<CartItemResponse> itemResponses = new ArrayList<>();
         List<PricingCalculationService.DeliveryItemSpec> deliverySpecs = new ArrayList<>();
         BigDecimal mrpSubtotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         BigDecimal subtotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         int totalItems = 0;
+
+        LocalDateTime now = LocalDateTime.now();
+        List<Long> productIds = cart.getItems().stream()
+                .map(CartItem::getProduct)
+                .filter(Objects::nonNull)
+                .map(Product::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        Map<Long, GroupPurchase> activeBatchByProductId = productIds.isEmpty()
+                ? Map.of()
+                : groupPurchaseRepository.findActiveByProductIds(productIds).stream()
+                        .filter(b -> b.getProduct() != null && b.getProduct().getId() != null)
+                        .filter(b -> b.getStatus() == GroupPurchaseStatus.OPEN && b.getDeadline() != null && b.getDeadline().isAfter(now))
+                        .collect(Collectors.toMap(
+                                b -> b.getProduct().getId(),
+                                b -> b,
+                                (first, second) -> first));
 
         for (CartItem item : cart.getItems()) {
             Product product = item.getProduct();
@@ -198,13 +215,13 @@ public class CartServiceImpl implements CartService {
             deliverySpecs.add(new PricingCalculationService.DeliveryItemSpec(qty, product.getUnitWeightKg()));
 
             BigDecimal mrpUnit = product.getMrp().setScale(2, RoundingMode.HALF_UP);
-            Optional<GroupPurchase> activeBatch = findActiveGroupPurchase(product.getId());
+            GroupPurchase activeBatch = activeBatchByProductId.get(product.getId());
 
             BigDecimal appliedUnit = pricingCalculationService.calculateEffectiveUnitPrice(
                     mrpUnit, product.getVendorCostPrice(), qty
             );
             boolean isGroupApplied = qty >= 5;
-            String batchCode = activeBatch.map(GroupPurchase::getBatchCode).orElse("DIRECT-TIER");
+            String batchCode = activeBatch != null ? activeBatch.getBatchCode() : "DIRECT-TIER";
 
             BigDecimal itemMrpTotal = mrpUnit.multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.HALF_UP);
             BigDecimal itemSub = appliedUnit.multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.HALF_UP);

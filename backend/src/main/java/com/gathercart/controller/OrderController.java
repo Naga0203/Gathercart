@@ -3,9 +3,11 @@ package com.gathercart.controller;
 import com.gathercart.common.ApiResponse;
 import com.gathercart.dto.CancelOrderRequest;
 import com.gathercart.dto.OrderResponse;
+import com.gathercart.dto.SubmitUtrRequest;
 import com.gathercart.entity.User;
 import com.gathercart.security.CurrentUser;
 import com.gathercart.service.OrderService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -57,6 +59,15 @@ public class OrderController {
         User user = currentUser.require();
         OrderResponse response = orderService.cancelOrder(id, user.getId(), request);
         return ResponseEntity.ok(ApiResponse.success(response, "Order cancelled successfully"));
+    }
+
+    @PostMapping("/{id}/pay")
+    public ResponseEntity<ApiResponse<OrderResponse>> submitUtrPayment(
+            @PathVariable Long id,
+            @Valid @RequestBody SubmitUtrRequest request) {
+        User user = currentUser.require();
+        OrderResponse response = orderService.submitUtrPayment(id, user.getId(), request.getUtrReference());
+        return ResponseEntity.ok(ApiResponse.success(response, "Payment UTR verified successfully"));
     }
 }
 

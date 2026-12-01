@@ -3,6 +3,7 @@ package com.gathercart.service;
 import com.gathercart.dto.CancelOrderRequest;
 import com.gathercart.dto.OrderItemResponse;
 import com.gathercart.dto.OrderResponse;
+import com.gathercart.dto.SubmitUtrRequest;
 import com.gathercart.entity.Cart;
 import com.gathercart.entity.CartItem;
 import com.gathercart.entity.FulfillmentType;
@@ -26,7 +27,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -39,11 +40,9 @@ public class OrderServiceImpl implements OrderService {
     private final OrderRepository orderRepository;
     private final PricingCalculationService pricingCalculationService;
 
-    private static final Random RANDOM = new Random();
-
     @Override
     public OrderResponse checkout(Long userId) {
-        Cart cart = cartRepository.findByUserId(userId)
+        Cart cart = cartRepository.findByUserIdWithLock(userId)
                 .orElseThrow(() -> new BusinessException("Cart not found for user: " + userId));
 
         if (cart.getItems() == null || cart.getItems().isEmpty()) {
@@ -60,8 +59,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-        int randSuffix = 1000 + RANDOM.nextInt(9000);
-        String orderNumber = "GC-ORD-" + timestamp + "-" + randSuffix;
+        String orderNumber = "GC-ORD-" + timestamp + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
 
         BigDecimal mrpSubtotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         BigDecimal subtotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
@@ -81,6 +79,9 @@ public class OrderServiceImpl implements OrderService {
 
         for (CartItem cartItem : cart.getItems()) {
             Product product = cartItem.getProduct();
+            if (Boolean.FALSE.equals(product.getIsActive())) {
+                throw new BusinessException("Product '" + product.getName() + "' is currently unavailable");
+            }
             int qty = cartItem.getQuantity();
 
             deliverySpecs.add(new PricingCalculationService.DeliveryItemSpec(qty, product.getUnitWeightKg()));
@@ -199,6 +200,35 @@ public class OrderServiceImpl implements OrderService {
         return mapToOrderResponse(savedOrder);
     }
 
+    @Override
+    public OrderResponse submitUtrPayment(Long orderId, Long userId, String utrReference) {
+        Order order = orderRepository.findByIdAndUserId(orderId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId));
+
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw new BusinessException("Cannot submit payment for a cancelled order");
+        }
+        if ("VERIFIED".equalsIgnoreCase(order.getPaymentStatus())
+                || "PAID".equalsIgnoreCase(order.getPaymentStatus())) {
+            throw new BusinessException("Payment has already been verified for this order");
+        }
+
+        String cleanedUtr = SubmitUtrRequest.normalizeAndValidate(utrReference);
+        order.setUtrReference(cleanedUtr);
+        order.setPaymentStatus("VERIFIED");
+        order.setPaidAt(LocalDateTime.now());
+        if (order.getStatus() == OrderStatus.PLACED) {
+            order.setStatus(OrderStatus.CONFIRMED);
+        }
+        if (order.getPickupPin() == null || order.getPickupPin().isBlank()) {
+            order.setPickupPin(SubmitUtrRequest.generatePickupPin());
+        }
+
+        Order savedOrder = orderRepository.save(order);
+        log.info("Order {} UTR {} verified for user {}", savedOrder.getOrderNumber(), cleanedUtr, userId);
+        return mapToOrderResponse(savedOrder);
+    }
+
     private OrderResponse mapToOrderResponse(Order order) {
         List<OrderItemResponse> itemResponses = order.getItems().stream()
                 .map(item -> OrderItemResponse.builder()
@@ -231,6 +261,9 @@ public class OrderServiceImpl implements OrderService {
                 .finalTotal(order.getFinalTotal())
                 .paymentMethod(order.getPaymentMethod())
                 .paymentStatus(order.getPaymentStatus())
+                .utrReference(order.getUtrReference())
+                .pickupPin(order.getPickupPin())
+                .paidAt(order.getPaidAt())
                 .cancellationFee(order.getCancellationFee())
                 .refundAmount(order.getRefundAmount())
                 .cancellationReason(order.getCancellationReason())

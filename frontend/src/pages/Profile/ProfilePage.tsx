@@ -20,6 +20,7 @@ import { Card, Button, Input, Badge, Breadcrumb, Alert, Modal, EmptyState, Confi
 import { useAuth } from '../../features/auth/useAuth';
 import { authService } from '../../services/authService';
 import { addressService } from '../../services/addressService';
+import { getApiErrorMessage } from '../../utils/apiError';
 import type { AuthUser } from '../../types/auth';
 import type { Address, AddressPayload } from '../../services/addressService';
 
@@ -46,19 +47,30 @@ export const ProfilePage: React.FC = () => {
   const [addrPincode, setAddrPincode] = useState('');
   const [addrIsDefault, setAddrIsDefault] = useState(false);
   const [addrSaving, setAddrSaving] = useState(false);
+  const [addrError, setAddrError] = useState<string | null>(null);
 
   useEffect(() => {
+    let ignore = false;
     authService.getMe()
       .then((data) => {
+        if (ignore) return;
         setProfile(data);
         setEditName(data.fullName);
         setEditPhone(data.phone || '');
       })
-      .catch(() => setError('Failed to load profile'));
+      .catch((err: unknown) => {
+        if (!ignore) setError(getApiErrorMessage(err, 'Failed to load profile'));
+      });
 
     addressService.getAddresses()
-      .then(setAddresses)
+      .then((data) => {
+        if (!ignore) setAddresses(data);
+      })
       .catch(() => { });
+
+    return () => {
+      ignore = true;
+    };
   }, []);
 
   const handleEdit = () => {
@@ -93,8 +105,7 @@ export const ProfilePage: React.FC = () => {
       setIsEditing(false);
       setSuccess('Profile updated successfully');
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { message?: string } } };
-      setError(axiosErr.response?.data?.message || (err instanceof Error ? err.message : 'Update failed'));
+      setError(getApiErrorMessage(err, 'Update failed'));
     } finally {
       setIsSaving(false);
     }
@@ -119,16 +130,21 @@ export const ProfilePage: React.FC = () => {
     }
     setError(null);
     setSuccess(null);
+    setAddrError(null);
     setAddressModalOpen(true);
   };
 
   const handleAddressSave = async () => {
     if (!addrLine1.trim() || !addrPincode.trim()) {
-      setError('Address and pincode are required');
+      setAddrError('Address and pincode are required');
+      return;
+    }
+    if (!/^[0-9]{5,10}$/.test(addrPincode.trim())) {
+      setAddrError('Pincode must be 5 to 10 digits');
       return;
     }
     setAddrSaving(true);
-    setError(null);
+    setAddrError(null);
     try {
       const payload: AddressPayload = {
         label: addrLabel.trim() || undefined,
@@ -151,8 +167,7 @@ export const ProfilePage: React.FC = () => {
       setAddressModalOpen(false);
       setSuccess(editingAddress ? 'Address updated' : 'Address added');
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { message?: string } } };
-      setError(axiosErr.response?.data?.message || 'Failed to save address');
+      setAddrError(getApiErrorMessage(err, 'Failed to save address'));
     } finally {
       setAddrSaving(false);
     }
@@ -165,8 +180,8 @@ export const ProfilePage: React.FC = () => {
       setAddresses((prev) => prev.filter((a) => a.id !== deleteConfirmId));
       setDeleteConfirmId(null);
       setSuccess('Address deleted');
-    } catch {
-      setError('Failed to delete address');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to delete address'));
       setDeleteConfirmId(null);
     }
   };
@@ -387,6 +402,11 @@ export const ProfilePage: React.FC = () => {
         title={editingAddress ? 'Edit Address' : 'Add Address'}
       >
         <div className="space-y-4">
+          {addrError && (
+            <Alert variant="error" onDismiss={() => setAddrError(null)}>
+              {addrError}
+            </Alert>
+          )}
           <Input
             label="Label (optional)"
             value={addrLabel}
@@ -409,7 +429,7 @@ export const ProfilePage: React.FC = () => {
             label="Pincode *"
             value={addrPincode}
             onChange={(e) => setAddrPincode(e.target.value)}
-            placeholder="560038"
+            placeholder="500081"
           />
           <label className="flex items-center gap-2 cursor-pointer">
             <input

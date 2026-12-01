@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import { MapPin, ChevronDown, ShoppingBag, ShoppingCart, Menu, X, User, Check, LogOut } from 'lucide-react';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { ConfirmDialog } from '../components/common';
 import { cartService } from '../services/cartService';
 import { batchService } from '../services/batchService';
 import { orderService } from '../services/orderService';
@@ -12,6 +13,8 @@ export const Header: React.FC = () => {
   const { user, isAuthenticated, logout } = useAuth();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [clusterDropdownOpen, setClusterDropdownOpen] = useState(false);
   const [selectedCluster, setSelectedCluster] = useState('Madhapur, Hyderabad – 500081');
   const [cartTotalItems, setCartTotalItems] = useState<number>(0);
@@ -25,23 +28,31 @@ export const Header: React.FC = () => {
       .then((cart) => setCartTotalItems(cart.totalItems))
       .catch(() => {});
 
-    Promise.all([
-      batchService.getMyPledges().catch(() => []),
-      orderService.getUserOrders().catch(() => []),
-    ]).then(([pledges, orders]) => {
-      const activePledges = pledges.filter(
-        (p) => p.status === 'ACTIVE' || p.status === 'PAYMENT_PENDING'
-      ).length;
-      const activeOrders = orders.filter(
-        (o) => o.status !== 'CANCELLED' && o.status !== 'DELIVERED'
-      ).length;
-      setActiveOrdersCount(activePledges + activeOrders);
-    });
+    const refreshOrdersCount = () => {
+      Promise.all([
+        batchService.getMyPledges().catch(() => []),
+        orderService.getUserOrders().catch(() => []),
+      ]).then(([pledges, orders]) => {
+        const activePledges = pledges.filter(
+          (p) => p.status === 'ACTIVE' || p.status === 'PAYMENT_PENDING'
+        ).length;
+        const activeOrders = orders.filter(
+          (o) => o.status !== 'CANCELLED' && o.status !== 'DELIVERED'
+        ).length;
+        setActiveOrdersCount(activePledges + activeOrders);
+      });
+    };
 
-    const cleanup = cartService.onCartUpdated((cart) => {
+    refreshOrdersCount();
+
+    const cleanupCart = cartService.onCartUpdated((cart) => {
       setCartTotalItems(cart.totalItems);
     });
-    return cleanup;
+    const cleanupOrders = orderService.onOrdersUpdated(refreshOrdersCount);
+    return () => {
+      cleanupCart();
+      cleanupOrders();
+    };
   }, [isAuthenticated]);
 
   const displayCartItems = isAuthenticated ? cartTotalItems : 0;
@@ -69,9 +80,15 @@ export const Header: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleLogout = () => {
-    logout();
-    navigate('/');
+  const handleConfirmLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      setLogoutConfirmOpen(false);
+      navigate('/', { replace: true });
+    } finally {
+      setIsLoggingOut(false);
+    }
   };
 
   const displayName = user?.fullName || 'Account';
@@ -152,6 +169,7 @@ export const Header: React.FC = () => {
           <nav className="hidden md:flex items-center gap-1">
             <NavLink
               to="/"
+              end
               className={({ isActive }) =>
                 `px-3.5 py-2 rounded-xl text-xs font-semibold transition ${
                   isActive
@@ -233,8 +251,9 @@ export const Header: React.FC = () => {
                 </Link>
                 <button
                   type="button"
-                  onClick={handleLogout}
+                  onClick={() => setLogoutConfirmOpen(true)}
                   title="Sign out"
+                  aria-label="Sign out"
                   className="p-2 rounded-xl text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
@@ -281,6 +300,7 @@ export const Header: React.FC = () => {
 
             <NavLink
               to="/"
+              end
               onClick={() => setMobileMenuOpen(false)}
               className={({ isActive }) =>
                 `block px-3.5 py-2.5 rounded-xl text-sm font-semibold ${
@@ -362,7 +382,7 @@ export const Header: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    handleLogout();
+                    setLogoutConfirmOpen(true);
                   }}
                   className="w-full flex items-center gap-2 px-3.5 py-2 text-sm font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl transition"
                 >
@@ -391,6 +411,23 @@ export const Header: React.FC = () => {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={logoutConfirmOpen}
+        onClose={() => { if (!isLoggingOut) setLogoutConfirmOpen(false); }}
+        onConfirm={handleConfirmLogout}
+        title="Sign out of NeighbourBuy?"
+        message={
+          <span>
+            You are signed in as <strong>{displayName}</strong>
+            {user?.email ? ` (${user.email})` : ''}. Are you sure you want to log out?
+          </span>
+        }
+        confirmLabel="Sign Out"
+        cancelLabel="Stay Signed In"
+        variant="danger"
+        isLoading={isLoggingOut}
+      />
     </header>
   );
 };

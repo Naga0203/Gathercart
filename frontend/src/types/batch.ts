@@ -31,6 +31,9 @@ export interface BatchParticipant {
   savings: number;
   status: GroupParticipantStatus;
   pledgedAt: string;
+  paidAt?: string;
+  utrReference?: string;
+  pickupPin?: string;
   timeAgo?: string;
   isCurrentUser?: boolean;
   productName?: string;

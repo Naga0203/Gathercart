@@ -1,6 +1,6 @@
 # GatherCart — Development Plan
 
-> **Status**: Phases 1–8 Complete — Phase 9 (Integration Testing & Stabilization) pending.
+> **Status**: Phases 1–9 Complete for Backend, Database, API Security & Static Frontend Build (`npm run build`, `oxlint`, 120 backend tests, 31/31 live Supabase API probes). Live interactive Chrome UI check remains blocked until Chrome remote debugging (`DevToolsActivePort`) is enabled.
 
 ---
 
@@ -69,7 +69,7 @@
 | Integration | Connect frontend to real APIs | ✅ Complete |
 | Test | Product listing, detail, category filter, search | ✅ Complete |
 
-**Completion Criteria**: User can browse products loaded from MySQL/PostgreSQL. (Status: ✅ Complete)
+**Completion Criteria**: User can browse products loaded from Supabase PostgreSQL (and H2 in test profile). (Status: ✅ Complete)
 
 ---
 
@@ -116,11 +116,11 @@
 
 | Task | Details | Status |
 |------|---------|--------|
-| Payment panel UI | Amount display, VPA copy, UTR input, verify flow | ✅ Complete |
-| Pickup Token page | QR pass, PIN, item allocation, pickup node, coordinator, inspection protocol | ✅ Complete |
-| Live backend payment/token persistence | Dedicated `payment` & `pickup_token` tables/APIs | ⏳ Deferred (UI flow active; DB entities pending if needed post-MVP) |
+| Payment panel UI | Amount display, VPA copy, 12-digit UTR input, verify flow | ✅ Complete |
+| Pickup Token page | QR pass, generated PIN (`PKP-xxxx`), item allocation, coordinator & inspection protocol | ✅ Complete |
+| Payment & PIN persistence | `POST /orders/{id}/pay` & `POST /batches/pledges/{id}/pay` persist `utr_reference`, `paid_at`, `pickup_pin` on `customer_order` & `group_participant` | ✅ Complete (consolidated on existing tables; dedicated `payment`/`pickup_token` tables deferred post-MVP) |
 
-**Completion Criteria**: Payment and pickup token user flow navigable end-to-end. (Status: ✅ MVP Complete)
+**Completion Criteria**: Payment and pickup token user flow navigable and persisted end-to-end. (Status: ✅ MVP Complete)
 
 ---
 
@@ -169,15 +169,15 @@
 ### Phase 9: Integration Testing & Stabilization
 **Goal**: Full-stack verification, security audit, performance review.
 
-| Task | Details |
-|------|---------|
-| End-to-end workflow testing | Browse → Detail → Pledge → Orders → Pay → Pickup |
-| Cross-user isolation testing | Verify data ownership |
-| Theme testing | Light, dark, system in all pages |
-| Responsive testing | Desktop, tablet, mobile |
-| Security audit | CORS, JWT, input validation, SQL injection |
-| Performance review | N+1 queries, unnecessary re-renders |
-| Documentation update | All .md files reflect final state |
+| Task | Details | Status |
+|------|---------|--------|
+| End-to-end API & DB workflow testing | Browse → Detail → Pledge → Cart → Checkout → UTR Pay/Cancel verified against live Supabase PostgreSQL 17.11 (31/31 probes) | ✅ Complete |
+| Cross-user isolation & RBAC testing | Verified `401`/`403`/`404` ownership guards; fixed `SecurityConfig` `accessDeniedHandler` `403` JSON handling and `JwtAuthenticationFilter` `isEnabled()` check | ✅ Complete |
+| Database constraint & cascade testing | Added `DatabaseConstraintsAndCascadeTest` (`@DataJpaTest`) for unique keys, FKs, cascades, orphan removal, and rollback | ✅ Complete |
+| Validation & error sanitization | Added DTO regex/size bounds, `GlobalExceptionHandler` 400/405/409/500 handlers, and redacted public batch participant PIN/UTR fields | ✅ Complete |
+| Query & frontend stabilization | Added JPA `@EntityGraph` + SQL `Specification` batch pagination, removed `RegisterPage` prefilled credentials, replaced `window.alert`/`confirm`/`prompt`, fixed `oxlint` warnings | ✅ Complete |
+| Live Chrome UI walkthrough | Theme switching, visual diff vs `Screens/`, and responsive browser clicks | ⏸️ Blocked (`DevToolsActivePort` missing for headless/Chrome DevTools) |
+| Documentation update | `README.md`, `DEVELOPMENT_PLAN.md`, `DATABASE_DESIGN.md`, `API_CONTRACT.md` synced to final verified implementation | ✅ Complete |
 
 ---
 
@@ -230,5 +230,5 @@ All open questions have been answered. These rules govern Phase 4+ implementatio
 | 6 | **Cancel after confirmed** | ✅ Users **can cancel** even after batch is confirmed but before paying |
 | 7 | **Multiple pledges** | ✅ **One pledge per user per batch** (modify existing pledge, don't create a second)  |
 
-> [!IMPORTANT]
-> The 5–10 minute payment window is a critical UX constraint. The frontend must show a live countdown timer and the backend must enforce expiry with automatic spot release. A scheduled task or database-level TTL check is required to release unpaid pledges after the window expires.
+> [!NOTE]
+> `GroupPurchaseService.submitPledgePayment` enforces `paymentDueAt` expiry when UTR payment is submitted. A background `@Scheduled` job for automatic unpaid-spot release & `penaltyCount` increment is deferred post-MVP, as are Admin Dashboard UI, Notification Center, Order Dispatch progression endpoints, and separate `cluster` / `pickup_node` master tables.

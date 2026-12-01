@@ -90,7 +90,7 @@ class OrderServiceTest {
         cartItem.setId(100L);
         testCart.addItem(cartItem);
 
-        when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
+        when(cartRepository.findByUserIdWithLock(1L)).thenReturn(Optional.of(testCart));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
             Order o = invocation.getArgument(0);
             o.setId(500L);
@@ -115,6 +115,7 @@ class OrderServiceTest {
 
         // Verify cart cleared
         assertTrue(testCart.getItems().isEmpty());
+        verify(cartRepository).findByUserIdWithLock(1L);
         verify(cartRepository).save(testCart);
     }
 
@@ -132,7 +133,7 @@ class OrderServiceTest {
         cartItem.setId(100L);
         testCart.addItem(cartItem);
 
-        when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
+        when(cartRepository.findByUserIdWithLock(1L)).thenReturn(Optional.of(testCart));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
             Order o = invocation.getArgument(0);
             o.setId(501L);
@@ -152,7 +153,7 @@ class OrderServiceTest {
     @Test
     @DisplayName("checkout - throws BusinessException when cart is empty")
     void checkout_emptyCart_throwsException() {
-        when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
+        when(cartRepository.findByUserIdWithLock(1L)).thenReturn(Optional.of(testCart));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> orderService.checkout(1L));
         assertTrue(ex.getMessage().contains("Cannot checkout an empty cart"));
@@ -171,7 +172,7 @@ class OrderServiceTest {
                 .build();
         testCart.addItem(cartItem);
 
-        when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
+        when(cartRepository.findByUserIdWithLock(1L)).thenReturn(Optional.of(testCart));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> orderService.checkout(1L));
         assertTrue(ex.getMessage().contains("Delivery address is required"));
@@ -311,6 +312,52 @@ class OrderServiceTest {
         when(orderRepository.findByIdAndUserId(999L, 1L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> orderService.cancelOrder(999L, 1L, null));
+    }
+
+    @Test
+    @DisplayName("submitUtrPayment - verifies 12-digit UTR, confirms placed order, and generates pickup PIN")
+    void submitUtrPayment_success() {
+        Order order = Order.builder()
+                .orderNumber("GC-ORD-201")
+                .userId(1L)
+                .status(OrderStatus.PLACED)
+                .paymentStatus("PENDING")
+                .finalTotal(new BigDecimal("960.00"))
+                .items(new ArrayList<>())
+                .build();
+        order.setId(201L);
+
+        when(orderRepository.findByIdAndUserId(201L, 1L)).thenReturn(Optional.of(order));
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        OrderResponse response = orderService.submitUtrPayment(201L, 1L, "429810239410");
+
+        assertEquals(OrderStatus.CONFIRMED, response.getStatus());
+        assertEquals("VERIFIED", response.getPaymentStatus());
+        assertEquals("429810239410", response.getUtrReference());
+        assertNotNull(response.getPickupPin());
+        assertTrue(response.getPickupPin().startsWith("PKP-"));
+        assertNotNull(response.getPaidAt());
+    }
+
+    @Test
+    @DisplayName("submitUtrPayment - rejects invalid UTR or cancelled order")
+    void submitUtrPayment_invalidUtrOrCancelled_throwsBusinessException() {
+        Order order = Order.builder()
+                .orderNumber("GC-ORD-202")
+                .userId(1L)
+                .status(OrderStatus.PLACED)
+                .paymentStatus("PENDING")
+                .finalTotal(new BigDecimal("960.00"))
+                .items(new ArrayList<>())
+                .build();
+        order.setId(202L);
+
+        when(orderRepository.findByIdAndUserId(202L, 1L)).thenReturn(Optional.of(order));
+        assertThrows(BusinessException.class, () -> orderService.submitUtrPayment(202L, 1L, "BADUTR"));
+
+        order.setStatus(OrderStatus.CANCELLED);
+        assertThrows(BusinessException.class, () -> orderService.submitUtrPayment(202L, 1L, "429810239410"));
     }
 }
 

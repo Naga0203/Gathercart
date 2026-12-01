@@ -21,9 +21,11 @@ import {
   Skeleton,
   Alert,
   EmptyState,
+  ConfirmDialog,
 } from '../../components/common';
 import { cartService } from '../../services/cartService';
 import { orderService } from '../../services/orderService';
+import { getApiErrorMessage } from '../../utils/apiError';
 import type { Cart, FulfillmentType } from '../../types/cart';
 
 export const CartPage: React.FC = () => {
@@ -35,6 +37,7 @@ export const CartPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -55,8 +58,7 @@ export const CartPage: React.FC = () => {
         }
       } catch (err: unknown) {
         if (!ignore) {
-          const msg = err instanceof Error ? err.message : 'Failed to load shopping cart';
-          setError(msg);
+          setError(getApiErrorMessage(err, 'Failed to load shopping cart'));
         }
       } finally {
         if (!ignore) {
@@ -79,8 +81,7 @@ export const CartPage: React.FC = () => {
       setSuccessMessage('Cart updated successfully');
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to update quantity';
-      setError(msg);
+      setError(getApiErrorMessage(err, 'Failed to update quantity'));
     } finally {
       setIsUpdating(false);
     }
@@ -95,27 +96,23 @@ export const CartPage: React.FC = () => {
       setSuccessMessage('Item removed from cart');
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to remove item';
-      setError(msg);
+      setError(getApiErrorMessage(err, 'Failed to remove item'));
     } finally {
       setIsUpdating(false);
     }
   };
 
   const handleClearCart = async () => {
-    if (!window.confirm('Are you sure you want to remove all items from your cart?')) {
-      return;
-    }
     setIsUpdating(true);
     setError(null);
     try {
       const updated = await cartService.clearCart();
       setCart(updated);
+      setClearConfirmOpen(false);
       setSuccessMessage('Cart cleared successfully');
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to clear cart';
-      setError(msg);
+      setError(getApiErrorMessage(err, 'Failed to clear cart'));
     } finally {
       setIsUpdating(false);
     }
@@ -139,8 +136,7 @@ export const CartPage: React.FC = () => {
       );
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to update fulfillment option';
-      setError(msg);
+      setError(getApiErrorMessage(err, 'Failed to update fulfillment option'));
     } finally {
       setIsUpdatingFulfillment(false);
     }
@@ -156,13 +152,15 @@ export const CartPage: React.FC = () => {
     setError(null);
     try {
       const order = await orderService.checkout();
+      if (cart) {
+        cartService.notifyCartUpdated({ ...cart, items: [], totalItems: 0, itemCount: 0 });
+      }
       setCart(null);
       navigate(`/orders/${order.id}`, {
         state: { orderSuccess: true, orderNumber: order.orderNumber },
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to place order. Please try again.';
-      setError(msg);
+      setError(getApiErrorMessage(err, 'Failed to place order. Please try again.'));
     } finally {
       setIsCheckingOut(false);
     }
@@ -215,7 +213,7 @@ export const CartPage: React.FC = () => {
           <Button
             variant="outline"
             size="sm"
-            onClick={handleClearCart}
+            onClick={() => setClearConfirmOpen(true)}
             disabled={isUpdating}
             className="self-start sm:self-auto text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border-rose-200 dark:border-rose-900/60"
             leftIcon={<Trash2 className="w-3.5 h-3.5" />}
@@ -393,11 +391,10 @@ export const CartPage: React.FC = () => {
                   type="button"
                   onClick={() => handleFulfillmentChange('STORE_PICKUP')}
                   disabled={isUpdatingFulfillment}
-                  className={`p-2.5 rounded-xl text-left border transition flex flex-col justify-between cursor-pointer ${
-                    fulfillmentType === 'STORE_PICKUP'
-                      ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
-                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
-                  }`}
+                  className={`p-2.5 rounded-xl text-left border transition flex flex-col justify-between cursor-pointer ${fulfillmentType === 'STORE_PICKUP'
+                    ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                    }`}
                 >
                   <div className="flex items-center gap-1.5 font-bold text-xs">
                     <Store className="w-3.5 h-3.5 text-emerald-600" />
@@ -412,11 +409,10 @@ export const CartPage: React.FC = () => {
                   type="button"
                   onClick={() => handleFulfillmentChange('HOME_DELIVERY')}
                   disabled={isUpdatingFulfillment}
-                  className={`p-2.5 rounded-xl text-left border transition flex flex-col justify-between cursor-pointer ${
-                    fulfillmentType === 'HOME_DELIVERY'
-                      ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
-                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
-                  }`}
+                  className={`p-2.5 rounded-xl text-left border transition flex flex-col justify-between cursor-pointer ${fulfillmentType === 'HOME_DELIVERY'
+                    ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                    }`}
                 >
                   <div className="flex items-center gap-1.5 font-bold text-xs">
                     <Truck className="w-3.5 h-3.5 text-blue-600" />
@@ -566,6 +562,18 @@ export const CartPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={clearConfirmOpen}
+        onClose={() => { if (!isUpdating) setClearConfirmOpen(false); }}
+        onConfirm={handleClearCart}
+        title="Clear shopping cart?"
+        message="Are you sure you want to remove all items from your cart?"
+        confirmLabel="Clear Cart"
+        cancelLabel="Keep Items"
+        variant="danger"
+        isLoading={isUpdating}
+      />
     </div>
   );
 };

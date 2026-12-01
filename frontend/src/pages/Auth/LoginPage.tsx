@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { ArrowRight, ShieldCheck } from 'lucide-react';
 import { Input, Button, Card, Alert } from '../../components/common';
 import { useAuth } from '../../features/auth/useAuth';
+import { getApiErrorMessage } from '../../utils/apiError';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -28,15 +29,10 @@ export const LoginPage: React.FC = () => {
     setIsSubmitting(true);
 
     try {
-      await login({ email: email.trim(), password });
+      await login({ email: email.trim().toLowerCase(), password });
       navigate(from, { replace: true });
     } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'response' in err) {
-        const axiosErr = err as { response?: { data?: { message?: string } } };
-        setError(axiosErr.response?.data?.message || 'Invalid email or password');
-      } else {
-        setError('Login failed. Please try again.');
-      }
+      setError(getApiErrorMessage(err, 'Invalid email or password'));
     } finally {
       setIsSubmitting(false);
     }
@@ -84,10 +80,10 @@ export const LoginPage: React.FC = () => {
             size="lg"
             rightIcon={<ArrowRight className="w-4 h-4" />}
             className="w-full mt-4"
-            disabled={isSubmitting}
+            isLoading={isSubmitting}
             type="submit"
           >
-            {isSubmitting ? 'Logging in…' : 'Log In to Cluster'}
+            {isSubmitting ? 'Signing in…' : 'Log In to Cluster'}
           </Button>
         </form>
 

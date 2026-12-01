@@ -488,4 +488,88 @@ class GroupPurchaseServiceTest {
         assertEquals("Priya M.", participants.get(0).getDisplayName());
         assertEquals("PM", participants.get(0).getInitials());
     }
+
+    @Test
+    @DisplayName("Should not charge more than groupPrice when pledge quantity is 5 or more")
+    void shouldNotChargeMoreThanGroupPriceAtFiveUnits() {
+        testGroupPurchase.setHouseholdLimit(10);
+        JoinGroupRequest request = JoinGroupRequest.builder()
+                .quantity(5)
+                .phone("9876543210")
+                .displayName("Priya M.")
+                .userId(5L)
+                .build();
+
+        when(groupPurchaseRepository.findByIdWithLock(100L)).thenReturn(Optional.of(testGroupPurchase));
+        when(groupParticipantRepository.sumQuantityByGroupPurchaseIdAndPhone(100L, "9876543210")).thenReturn(0);
+        when(groupParticipantRepository.findByGroupPurchaseIdAndPhoneAndStatus(100L, "9876543210", GroupParticipantStatus.ACTIVE))
+                .thenReturn(Optional.empty());
+        when(groupParticipantRepository.findByGroupPurchaseIdAndUserIdAndStatus(100L, 5L, GroupParticipantStatus.ACTIVE))
+                .thenReturn(Optional.empty());
+        when(groupParticipantRepository.save(any(GroupParticipant.class))).thenAnswer(invocation -> {
+            GroupParticipant gp = invocation.getArgument(0);
+            gp.setId(205L);
+            return gp;
+        });
+        when(groupPurchaseRepository.save(any(GroupPurchase.class))).thenReturn(testGroupPurchase);
+
+        GroupParticipantResponse response = groupPurchaseService.joinGroup(100L, request);
+
+        assertTrue(response.getUnitPrice().compareTo(testProduct.getGroupPrice()) <= 0);
+        assertEquals(new BigDecimal("649.00"), response.getUnitPrice());
+        assertEquals(new BigDecimal("3245.00"), response.getTotalAmount());
+    }
+
+    @Test
+    @DisplayName("Should verify 12-digit UTR payment for payment-pending pledge and generate pickup PIN")
+    void shouldSubmitPledgePaymentSuccessfully() {
+        GroupParticipant participant = GroupParticipant.builder()
+                .groupPurchase(testGroupPurchase)
+                .userId(5L)
+                .displayName("Priya M.")
+                .phone("9876543210")
+                .quantity(2)
+                .unitPrice(new BigDecimal("649.00"))
+                .totalAmount(new BigDecimal("1298.00"))
+                .mrpTotal(new BigDecimal("1700.00"))
+                .savings(new BigDecimal("402.00"))
+                .status(GroupParticipantStatus.PAYMENT_PENDING)
+                .pledgedAt(LocalDateTime.now().minusHours(2))
+                .build();
+        participant.setId(701L);
+
+        when(groupParticipantRepository.findByIdWithLock(701L)).thenReturn(Optional.of(participant));
+        when(groupParticipantRepository.save(any(GroupParticipant.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        GroupParticipantResponse response = groupPurchaseService.submitPledgePayment(701L, 5L, " 429810239410 ");
+
+        assertEquals(GroupParticipantStatus.PAID, response.getStatus());
+        assertEquals("429810239410", response.getUtrReference());
+        assertNotNull(response.getPickupPin());
+        assertTrue(response.getPickupPin().startsWith("PKP-"));
+        assertNotNull(response.getPaidAt());
+    }
+
+    @Test
+    @DisplayName("Should reject non-12-digit UTR or non-pending pledge payment")
+    void shouldRejectInvalidUtrOnPledgePayment() {
+        GroupParticipant participant = GroupParticipant.builder()
+                .groupPurchase(testGroupPurchase)
+                .userId(5L)
+                .displayName("Priya M.")
+                .phone("9876543210")
+                .quantity(2)
+                .unitPrice(new BigDecimal("649.00"))
+                .totalAmount(new BigDecimal("1298.00"))
+                .mrpTotal(new BigDecimal("1700.00"))
+                .savings(new BigDecimal("402.00"))
+                .status(GroupParticipantStatus.PAYMENT_PENDING)
+                .pledgedAt(LocalDateTime.now().minusHours(2))
+                .build();
+        participant.setId(702L);
+
+        when(groupParticipantRepository.findByIdWithLock(702L)).thenReturn(Optional.of(participant));
+
+        assertThrows(BusinessException.class, () -> groupPurchaseService.submitPledgePayment(702L, 5L, "12345"));
+    }
 }

@@ -270,5 +270,40 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(conflictReq)))
                 .andExpect(status().isConflict());
     }
+
+    @Test
+    void register_withAddressAndHandover_persistsDefaultAddressAndPreference() throws Exception {
+        RegisterRequest regReq = RegisterRequest.builder()
+                .fullName("Address User")
+                .phone("+919000000019")
+                .email("addruser@example.com")
+                .password("password123")
+                .addressLine1("Flat 402, Lotus Residency")
+                .addressLine2("Hitec City Road, Madhapur, Hyderabad - 500081")
+                .handoverPreference("GUARD_DESK")
+                .agreedToTerms(true)
+                .build();
+
+        MvcResult regResult = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(regReq)))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String token = objectMapper.readTree(regResult.getResponse().getContentAsString())
+                .at("/data/token").asText();
+
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.handoverPreference").value("GUARD_DESK"));
+
+        mockMvc.perform(get("/api/v1/addresses")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].addressLine1").value("Flat 402, Lotus Residency"))
+                .andExpect(jsonPath("$.data[0].pincode").value("500081"))
+                .andExpect(jsonPath("$.data[0].isDefault").value(true));
+    }
 }
 

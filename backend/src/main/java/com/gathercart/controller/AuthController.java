@@ -39,6 +39,7 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success(response, "Login successful"));
     }
 
+    // shortcut: stateless JWT logout; client discards token without server-side revocation until token blacklist is needed
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout() {
         return ResponseEntity.ok(ApiResponse.success(null, "Logged out successfully"));

@@ -17,6 +17,9 @@ public interface GroupParticipantRepository extends JpaRepository<GroupParticipa
 
     List<GroupParticipant> findByGroupPurchaseIdAndStatusOrderByPledgedAtDesc(Long groupPurchaseId, GroupParticipantStatus status);
 
+    List<GroupParticipant> findByGroupPurchaseIdInAndStatusInOrderByPledgedAtDesc(
+            List<Long> groupPurchaseIds, List<GroupParticipantStatus> statuses);
+
     Optional<GroupParticipant> findByGroupPurchaseIdAndUserIdAndStatus(Long groupPurchaseId, Long userId, GroupParticipantStatus status);
 
     Optional<GroupParticipant> findByGroupPurchaseIdAndPhoneAndStatus(Long groupPurchaseId, String phone, GroupParticipantStatus status);

@@ -187,5 +187,47 @@ class OrderControllerTest {
                 .andExpect(jsonPath("$.data.refundAmount").value(4750.00))
                 .andExpect(jsonPath("$.data.cancellationReason").value("Changed my mind"));
     }
+
+    @Test
+    @DisplayName("POST /api/v1/orders/{id}/pay - verifies valid 12-digit UTR and returns 200")
+    void submitUtrPayment_success() throws Exception {
+        OrderResponse paidResponse = OrderResponse.builder()
+                .id(501L)
+                .orderNumber("GC-ORD-20261123-1234")
+                .userId(1L)
+                .status(OrderStatus.CONFIRMED)
+                .paymentStatus("VERIFIED")
+                .utrReference("429810239410")
+                .pickupPin("PKP-9842")
+                .items(List.of())
+                .build();
+
+        com.gathercart.dto.SubmitUtrRequest req = com.gathercart.dto.SubmitUtrRequest.builder()
+                .utrReference("429810239410")
+                .build();
+        when(orderService.submitUtrPayment(501L, 1L, "429810239410")).thenReturn(paidResponse);
+
+        mockMvc.perform(post("/api/v1/orders/501/pay")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.paymentStatus").value("VERIFIED"))
+                .andExpect(jsonPath("$.data.utrReference").value("429810239410"))
+                .andExpect(jsonPath("$.data.pickupPin").value("PKP-9842"));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/orders/{id}/pay - rejects malformed UTR with 400")
+    void submitUtrPayment_invalidFormat_returns400() throws Exception {
+        com.gathercart.dto.SubmitUtrRequest req = com.gathercart.dto.SubmitUtrRequest.builder()
+                .utrReference("12345")
+                .build();
+
+        mockMvc.perform(post("/api/v1/orders/501/pay")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isBadRequest());
+    }
 }
 

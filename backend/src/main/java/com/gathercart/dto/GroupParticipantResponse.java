@@ -29,6 +29,9 @@ public class GroupParticipantResponse {
     private BigDecimal savings;
     private GroupParticipantStatus status;
     private LocalDateTime pledgedAt;
+    private LocalDateTime paidAt;
+    private String utrReference;
+    private String pickupPin;
     private String timeAgo;
     private Boolean isCurrentUser;
     private String productName;

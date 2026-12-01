@@ -1,6 +1,7 @@
 package com.gathercart.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -19,5 +20,6 @@ public class UpdateProfileRequest {
 
     @NotBlank(message = "Phone number is required")
     @Size(max = 20)
+    @Pattern(regexp = "^\\+?[0-9\\s-]{10,20}$", message = "Please enter a valid 10 to 20 digit mobile number")
     private String phone;
 }

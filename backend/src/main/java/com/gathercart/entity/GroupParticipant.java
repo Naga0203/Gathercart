@@ -74,6 +74,12 @@ public class GroupParticipant extends BaseEntity {
     @Column(name = "paid_at")
     private LocalDateTime paidAt;
 
+    @Column(name = "utr_reference", length = 30)
+    private String utrReference;
+
+    @Column(name = "pickup_pin", length = 20)
+    private String pickupPin;
+
     @Column(name = "cancelled_at")
     private LocalDateTime cancelledAt;
 }

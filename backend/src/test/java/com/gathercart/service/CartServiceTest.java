@@ -128,7 +128,7 @@ class CartServiceTest {
     void addToCart_withActiveGroupDiscount_calculatesPricing() {
         when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
         when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
-        when(groupPurchaseRepository.findActiveByProductId(1L)).thenReturn(List.of(testGroupPurchase));
+        when(groupPurchaseRepository.findActiveByProductIds(List.of(1L))).thenReturn(List.of(testGroupPurchase));
         when(cartItemRepository.save(any(CartItem.class))).thenAnswer(invocation -> {
             CartItem item = invocation.getArgument(0);
             item.setId(201L);
@@ -173,7 +173,7 @@ class CartServiceTest {
 
         when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
         when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
-        when(groupPurchaseRepository.findActiveByProductId(1L)).thenReturn(List.of(testGroupPurchase));
+        when(groupPurchaseRepository.findActiveByProductIds(List.of(1L))).thenReturn(List.of(testGroupPurchase));
         when(cartRepository.save(any(Cart.class))).thenReturn(testCart);
 
         AddToCartRequest request = AddToCartRequest.builder()
@@ -246,7 +246,7 @@ class CartServiceTest {
         testCart.addItem(item);
 
         when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
-        when(groupPurchaseRepository.findActiveByProductId(1L)).thenReturn(List.of(testGroupPurchase));
+        when(groupPurchaseRepository.findActiveByProductIds(List.of(1L))).thenReturn(List.of(testGroupPurchase));
         when(cartRepository.save(any(Cart.class))).thenReturn(testCart);
 
         UpdateCartItemRequest request = UpdateCartItemRequest.builder()
@@ -333,7 +333,7 @@ class CartServiceTest {
         testCart.addItem(item);
 
         when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(testCart));
-        when(groupPurchaseRepository.findActiveByProductId(1L)).thenReturn(List.of()); // No active batch
+        when(groupPurchaseRepository.findActiveByProductIds(List.of(1L))).thenReturn(List.of()); // No active batch
 
         CartResponse response = cartService.getCart(1L);
 

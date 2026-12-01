@@ -4,18 +4,29 @@ import { ShoppingBag, HelpCircle, ClipboardList, User } from 'lucide-react';
 import { Header } from './Header';
 import { ClusterStatTicker } from './ClusterStatTicker';
 import { Footer } from './Footer';
+import { Alert } from '../components/common';
+import { useAuth } from '../features/auth/useAuth';
 
 export interface MainLayoutProps {
   showTicker?: boolean;
 }
 
 export const MainLayout: React.FC<MainLayoutProps> = ({ showTicker = true }) => {
+  const { isAuthenticated, authNotice, clearAuthNotice } = useAuth();
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors pb-16 md:pb-0">
       {showTicker && <ClusterStatTicker />}
       <Header />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {authNotice && (
+          <div className="mb-4 animate-in fade-in slide-in-from-top-2 duration-200">
+            <Alert variant={authNotice.type} onDismiss={clearAuthNotice}>
+              {authNotice.message}
+            </Alert>
+          </div>
+        )}
         <Outlet />
       </main>
 
@@ -28,6 +39,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ showTicker = true }) => 
       >
         <NavLink
           to="/"
+          end
           className={({ isActive }) =>
             `flex flex-col items-center gap-1 text-[11px] font-semibold transition ${
               isActive
@@ -64,17 +76,12 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ showTicker = true }) => 
             }`
           }
         >
-          <div className="relative">
-            <ClipboardList className="w-5 h-5" />
-            <span className="absolute -top-1 -right-2 w-4 h-4 rounded-full bg-emerald-700 text-white dark:bg-emerald-500 text-[10px] font-bold flex items-center justify-center">
-              2
-            </span>
-          </div>
+          <ClipboardList className="w-5 h-5" />
           <span>My Orders</span>
         </NavLink>
 
         <NavLink
-          to="/register"
+          to={isAuthenticated ? '/profile' : '/login'}
           className={({ isActive }) =>
             `flex flex-col items-center gap-1 text-[11px] font-semibold transition ${
               isActive
@@ -84,7 +91,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ showTicker = true }) => 
           }
         >
           <User className="w-5 h-5" />
-          <span>Profile</span>
+          <span>{isAuthenticated ? 'Profile' : 'Log In'}</span>
         </NavLink>
       </nav>
     </div>

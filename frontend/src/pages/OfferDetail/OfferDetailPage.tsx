@@ -30,6 +30,7 @@ import { cartService } from '../../services/cartService';
 import { batchService } from '../../services/batchService';
 import { useAuth } from '../../features/auth/useAuth';
 import { openWhatsAppShare } from '../../utils/whatsapp';
+import { getApiErrorMessage } from '../../utils/apiError';
 import type { ProductDetail } from '../../types/product';
 import type { BatchResponse, BatchParticipant } from '../../types/batch';
 
@@ -60,7 +61,11 @@ export const OfferDetailPage: React.FC = () => {
     let isMounted = true;
 
     const loadData = async () => {
-      if (!id) return;
+      if (!id || !/^\d+$/.test(id)) {
+        setError('Invalid product offer reference.');
+        setIsLoading(false);
+        return;
+      }
       setIsLoading(true);
       setError(null);
       try {
@@ -80,8 +85,7 @@ export const OfferDetailPage: React.FC = () => {
         }
       } catch (err: unknown) {
         if (!isMounted) return;
-        const msg = err instanceof Error ? err.message : 'Product not found';
-        setError(msg);
+        setError(getApiErrorMessage(err, 'Product not found'));
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -140,8 +144,7 @@ export const OfferDetailPage: React.FC = () => {
       setCartSuccess(`Added ${pledgeQty} ${product.unitLabel} to your cart!`);
       setTimeout(() => setCartSuccess(null), 3500);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to add item to cart';
-      setCartError(msg);
+      setCartError(getApiErrorMessage(err, 'Failed to add item to cart'));
     } finally {
       setIsAddingToCart(false);
     }
@@ -178,8 +181,7 @@ export const OfferDetailPage: React.FC = () => {
       const refreshedParts = await batchService.getParticipants(activeBatch.id);
       setParticipants(refreshedParts);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to reserve pledge. Please try again.';
-      setPledgeError(msg);
+      setPledgeError(getApiErrorMessage(err, 'Failed to reserve pledge. Please try again.'));
     } finally {
       setIsPledging(false);
     }
@@ -198,6 +200,9 @@ export const OfferDetailPage: React.FC = () => {
   const effectiveMrp = product.mrp;
   const totalPrice = effectivePrice * pledgeQty;
   const totalSavings = (effectiveMrp - effectivePrice) * pledgeQty;
+  const pledgeUnitPrice = activeBatch ? Math.min(product.groupPrice, effectivePrice) : effectivePrice;
+  const pledgeTotalPrice = pledgeUnitPrice * pledgeQty;
+  const pledgeSavings = Math.max(0, (effectiveMrp - pledgeUnitPrice) * pledgeQty);
   const unitKg = product.unitWeightKg || 1;
   const perKgPrice = (effectivePrice / Number(unitKg)).toFixed(2);
 
@@ -206,6 +211,10 @@ export const OfferDetailPage: React.FC = () => {
   const progressPct = activeBatch?.progressPercent ?? (targetQty > 0 ? Math.min(100, Math.round((currentQty / targetQty) * 100)) : 0);
   const remainingQty = activeBatch?.remainingQuantity ?? Math.max(0, targetQty - currentQty);
   const maxAllowedQuantity = 25;
+  const maxPledgeQty = activeBatch
+    ? Math.max(0, Math.min(activeBatch.householdLimit ?? 25, remainingQty))
+    : 25;
+  const exceedsPledgeLimit = Boolean(activeBatch && (maxPledgeQty === 0 || pledgeQty > maxPledgeQty));
 
   // Combined gallery images
   const allImages = [
@@ -532,12 +541,16 @@ export const OfferDetailPage: React.FC = () => {
             {/* Authoritative Price Display */}
             <div className="space-y-1 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
               <PriceDisplay
-                price={effectivePrice}
+                price={activeBatch ? pledgeUnitPrice : effectivePrice}
                 mrp={effectiveMrp}
                 size="lg"
               />
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1">
-                <span>₹{perKgPrice} / unit equivalent</span>
+                <span>
+                  {product.unitWeightKg
+                    ? `₹${((activeBatch ? pledgeUnitPrice : effectivePrice) / Number(unitKg)).toFixed(2)} / kg`
+                    : `₹${perKgPrice} / unit`}
+                </span>
                 <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
                   Free Community Hub Drop
                 </span>
@@ -632,13 +645,21 @@ export const OfferDetailPage: React.FC = () => {
               </div>
 
               {/* Order Calculation Preview */}
-              <div className="bg-emerald-50/60 dark:bg-emerald-950/30 rounded-xl p-3 border border-emerald-100 dark:border-emerald-900/60 flex items-center justify-between text-xs">
-                <span className="text-slate-600 dark:text-slate-400">
-                  Calculation ({pledgeQty} × ₹{effectivePrice}):
-                </span>
-                <span className="font-bold text-emerald-800 dark:text-emerald-300 text-sm">
-                  ₹{totalPrice.toLocaleString('en-IN')} total
-                </span>
+              <div className="bg-emerald-50/60 dark:bg-emerald-950/30 rounded-xl p-3 border border-emerald-100 dark:border-emerald-900/60 space-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    Direct Cart ({pledgeQty} × ₹{effectivePrice}):
+                  </span>
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    ₹{totalPrice.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                {activeBatch && (
+                  <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                    <span>Group Batch Pledge ({pledgeQty} × ₹{pledgeUnitPrice}):</span>
+                    <span>₹{pledgeTotalPrice.toLocaleString('en-IN')} total</span>
+                  </div>
+                )}
               </div>
 
               {/* Delivery Assurance */}
@@ -738,19 +759,41 @@ export const OfferDetailPage: React.FC = () => {
             </Alert>
           )}
 
+          {exceedsPledgeLimit && activeBatch && (
+            <Alert variant="warning" className="text-xs">
+              <div className="space-y-2">
+                <p>
+                  {maxPledgeQty === 0
+                    ? 'This batch has already reached its target quota and is no longer accepting pledges.'
+                    : `This batch allows up to ${maxPledgeQty} unit(s) per pledge (remaining capacity: ${remainingQty}, household limit: ${activeBatch.householdLimit}).`}
+                </p>
+                {maxPledgeQty > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPledgeQty(maxPledgeQty)}
+                  >
+                    Adjust to {maxPledgeQty} {maxPledgeQty === 1 ? 'unit' : 'units'}
+                  </Button>
+                )}
+              </div>
+            </Alert>
+          )}
+
           <p className="text-sm text-slate-600 dark:text-slate-300">
             You are reserving <strong>{pledgeQty} {product.unitLabel}</strong> at direct mill wholesale price of{' '}
-            <strong>₹{effectivePrice}</strong> each (MRP ₹{effectiveMrp}).
+            <strong>₹{pledgeUnitPrice}</strong> each (MRP ₹{effectiveMrp}).
           </p>
 
           <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
             <div className="flex justify-between font-bold">
               <span>Total Payable at Milestone:</span>
-              <span>₹{totalPrice.toLocaleString('en-IN')}</span>
+              <span>₹{pledgeTotalPrice.toLocaleString('en-IN')}</span>
             </div>
             <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
               <span>Your Savings:</span>
-              <span>₹{((effectiveMrp - effectivePrice) * pledgeQty).toLocaleString('en-IN')}</span>
+              <span>₹{pledgeSavings.toLocaleString('en-IN')}</span>
             </div>
             <div className="flex justify-between text-slate-500">
               <span>Upfront Payment Due Today:</span>
@@ -769,7 +812,7 @@ export const OfferDetailPage: React.FC = () => {
             <Button
               variant="primary"
               size="sm"
-              disabled={isPledging}
+              disabled={isPledging || exceedsPledgeLimit}
               onClick={handleConfirmPledge}
             >
               {isPledging ? 'Reserving...' : 'Confirm Reservation'}

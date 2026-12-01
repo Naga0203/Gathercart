@@ -14,5 +14,7 @@ public interface OrderService {
     OrderResponse getOrderById(Long orderId, Long userId);
 
     OrderResponse cancelOrder(Long orderId, Long userId, CancelOrderRequest request);
+
+    OrderResponse submitUtrPayment(Long orderId, Long userId, String utrReference);
 }
 

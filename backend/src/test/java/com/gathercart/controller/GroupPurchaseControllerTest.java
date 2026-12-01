@@ -6,6 +6,7 @@ import com.gathercart.dto.GroupParticipantResponse;
 import com.gathercart.dto.GroupPurchaseResponse;
 import com.gathercart.dto.JoinGroupRequest;
 import com.gathercart.dto.PageResponse;
+import com.gathercart.dto.SubmitUtrRequest;
 import com.gathercart.dto.UpdatePledgeQuantityRequest;
 import com.gathercart.entity.GroupParticipantStatus;
 import com.gathercart.entity.GroupPurchaseStatus;
@@ -30,12 +31,16 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
+import org.mockito.ArgumentCaptor;
+
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -217,5 +222,53 @@ class GroupPurchaseControllerTest {
         mockMvc.perform(delete("/api/v1/batches/pledges/100"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/batches/{id}/pledge - ignores spoofed phone and displayName from request body")
+    void joinBatch_ignoresSpoofedPhoneAndDisplayName() throws Exception {
+        JoinGroupRequest request = JoinGroupRequest.builder()
+                .quantity(2)
+                .phone("+910000000000")
+                .displayName("Spoofed Intruder")
+                .location("Flat 999")
+                .build();
+
+        when(groupPurchaseService.joinGroup(eq(1L), any(JoinGroupRequest.class))).thenReturn(testParticipantResponse);
+
+        mockMvc.perform(post("/api/v1/batches/1/pledge")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<JoinGroupRequest> captor = ArgumentCaptor.forClass(JoinGroupRequest.class);
+        verify(groupPurchaseService).joinGroup(eq(1L), captor.capture());
+        assertEquals("+919876543210", captor.getValue().getPhone());
+        assertEquals("Ananya Sharma", captor.getValue().getDisplayName());
+        assertEquals(10L, captor.getValue().getUserId());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/batches/pledges/{id}/pay - verifies valid UTR and returns 200")
+    void submitPledgePayment_shouldReturn200() throws Exception {
+        SubmitUtrRequest request = SubmitUtrRequest.builder().utrReference("429810239410").build();
+        GroupParticipantResponse paidResponse = GroupParticipantResponse.builder()
+                .id(100L)
+                .commitmentCode("NB-CMT-102-RICE")
+                .status(GroupParticipantStatus.PAID)
+                .utrReference("429810239410")
+                .pickupPin("PKP-4321")
+                .build();
+
+        when(groupPurchaseService.submitPledgePayment(100L, 10L, "429810239410")).thenReturn(paidResponse);
+
+        mockMvc.perform(post("/api/v1/batches/pledges/100/pay")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.status").value("PAID"))
+                .andExpect(jsonPath("$.data.utrReference").value("429810239410"))
+                .andExpect(jsonPath("$.data.pickupPin").value("PKP-4321"));
     }
 }

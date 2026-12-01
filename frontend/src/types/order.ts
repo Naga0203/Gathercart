@@ -38,6 +38,9 @@ export interface Order {
   finalTotal: number;
   paymentMethod: string;
   paymentStatus: string;
+  utrReference?: string;
+  pickupPin?: string;
+  paidAt?: string;
   cancellationFee?: number;
   refundAmount?: number;
   cancellationReason?: string;

@@ -42,11 +42,11 @@ Explore the core user journey from collective batch discovery to digital pickup 
 
 ## Technology Stack
 
-- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, React Router, Lucide React, Axios
-- **Backend**: Java 21, Spring Boot 3.3.x, Spring Web, Spring Data JPA / Hibernate, Maven
-- **Database**: Supabase PostgreSQL (Managed PostgreSQL via JDBC)
-- **API**: RESTful APIs with standardized `ApiResponse<T>` envelope
-- **Testing**: JUnit 5, Mockito, Spring Boot Test
+- **Frontend**: React 19, TypeScript 7, Vite 8, Tailwind CSS 3, React Router 7, Lucide React, Axios
+- **Backend**: Java 21, Spring Boot 3.3.5, Spring Web, Spring Security (Stateless JWT via JJWT 0.12.6, BCrypt), Spring Data JPA / Hibernate 6.5, Maven
+- **Database**: Supabase PostgreSQL 17 (Managed PostgreSQL via `org.postgresql.Driver` & HikariCP; H2 `MODE=MySQL` for isolated test runs)
+- **API**: RESTful APIs (`/api/v1`) with standardized `ApiResponse<T>` envelope
+- **Testing**: JUnit 5, Mockito, Spring Boot Test (`@WebMvcTest`, `@DataJpaTest`, `@SpringBootTest`) + `oxlint` / Vite production check
 
 ---
 
@@ -102,30 +102,51 @@ GatherCart/
 - **Java 21 LTS**
 - **Maven 3.9+**
 - **Node.js 20+** and **npm**
-- **Supabase Project** (PostgreSQL)
+- **Supabase PostgreSQL** project (or a local PostgreSQL 15+ instance).
+  > *Note on MySQL vs PostgreSQL*: Phase 0 initially planned MySQL, and Phase 1 migrated the backend driver/dialect to **Supabase PostgreSQL** (`org.postgresql.Driver`). No `mysql-connector-j` driver is bundled; automated tests use in-memory **H2** (`MODE=MySQL`) via `backend/src/test/resources/application-test.yml`. To use MySQL instead, add `com.mysql:mysql-connector-j` to `backend/pom.xml` and override `DATABASE_DRIVER=com.mysql.cj.jdbc.Driver` and `HIBERNATE_DIALECT=org.hibernate.dialect.MySQLDialect`.
 
 ---
 
-### 2. Configure Backend Supabase Credentials
+### 2. Install Dependencies & Configure Environment
 
-1. Open `backend/.env` (or copy from `backend/.env.example`).
-2. Add your Supabase connection string and credentials:
+#### Backend Dependencies & Configuration
+1. Resolve Maven dependencies:
+   ```bash
+   cd backend
+   mvn dependency:resolve
+   ```
+2. Copy `backend/.env.example` to `backend/.env` and populate your database and JWT credentials:
+   ```env
+   SERVER_PORT=8081
+   SUPABASE_URL=https://your-project-id.supabase.co
+   SUPABASE_KEY=your-supabase-anon-or-service-role-key
+   DATABASE_URL=jdbc:postgresql://aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0
+   DATABASE_USERNAME=postgres
+   DATABASE_PASSWORD=your-database-password
+   DATABASE_DRIVER=org.postgresql.Driver
+   JPA_DDL_AUTO=update
+   JPA_SHOW_SQL=false
+   HIBERNATE_DIALECT=org.hibernate.dialect.PostgreSQLDialect
+   CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
+   JWT_SECRET=replace-with-a-strong-random-secret-at-least-32-characters
+   JWT_EXPIRATION_MS=86400000
+   ```
+   > Never commit `.env` files or real credentials. Using Supabase's transaction pooler on port `6543` requires `?sslmode=require&prepareThreshold=0`.
 
-```env
-SERVER_PORT=8081
-SUPABASE_URL=https://your-project-id.supabase.co
-SUPABASE_KEY=your-supabase-anon-or-service-role-key
-DATABASE_URL=jdbc:postgresql://db.your-project-id.supabase.co:5432/postgres?sslmode=require
-DATABASE_USERNAME=postgres
-DATABASE_PASSWORD=your-database-password
-JPA_DDL_AUTO=none
-JPA_SHOW_SQL=false
-CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
-```
+#### Frontend Dependencies & Configuration
+1. Install npm packages and configure `.env` from `frontend/.env.example`:
+   ```bash
+   cd frontend
+   npm install
+   ```
+2. Ensure `frontend/.env` sets:
+   ```env
+   VITE_API_BASE_URL=http://localhost:8081/api/v1
+   ```
 
 ---
 
-### 3. Start the Backend
+### 3. Run the Backend
 
 ```bash
 cd backend
@@ -136,13 +157,14 @@ mvn spring-boot:run
 - Root Info: `http://localhost:8081/`
 - Health check: `http://localhost:8081/api/v1/health`
 
+On startup against an empty schema, `DataInitializer` seeds categories, co-op profiles, 6 sample products, active group batches, and demo accounts (`ananya.sharma@example.com` and `admin@gathercart.com`) for local verification.
+
 ---
 
-### 4. Start the Frontend
+### 4. Run the Frontend
 
 ```bash
 cd frontend
-npm install
 npm run dev
 ```
 
@@ -150,21 +172,22 @@ npm run dev
 
 ---
 
-### 5. Running Tests & Verification
+### 5. Execute Tests & Verification
 
-#### Backend Tests
+#### Backend Tests (120 automated JUnit / Mockito / JPA / Security Integration Tests)
 ```bash
 cd backend
 mvn test
 ```
-Runs 83+ comprehensive unit and integration tests across controllers, security, cart calculations, volume discounting curve, and order processing.
+Runs 120 tests across controller slices (`@WebMvcTest`), services & pricing curves (Mockito), database constraints/cascades/rollbacks (`@DataJpaTest` with H2), and end-to-end security & workflow integration (`@SpringBootTest` + `MockMvc`).
 
-#### Frontend Build & Typecheck
+#### Frontend Typecheck, Production Build & Lint
 ```bash
 cd frontend
 npm run build
+npm run lint
 ```
-Validates TypeScript compilation and builds the optimized production bundle with Vite.
+Validates TypeScript compilation (`tsc -b`), builds the Vite bundle into `dist/`, and runs `oxlint`.
 
 ---
 
@@ -180,5 +203,5 @@ Validates TypeScript compilation and builds the optimized production bundle with
 | **Phase 5** | My Orders & Order Lifecycle Dashboard | ✅ Complete |
 | **Phase 6** | Fulfillment, Volume Discounting & Delivery Pricing | ✅ Complete |
 | **Phase 7** | Spring Security & JWT Authentication | ✅ Complete |
-| **Phase 8** | Application Enhancements & Edge Cases | 🔄 In Progress |
-| **Phase 9** | E2E Testing, Security Audit & Stabilization | ⬜ Next |
+| **Phase 8** | Application Enhancements & Edge Cases | ✅ Complete |
+| **Phase 9** | Integration Testing, Security Audit & Stabilization | ✅ Backend/API/Security Verified (Live Chrome UI walkthrough blocked on missing `DevToolsActivePort`) |

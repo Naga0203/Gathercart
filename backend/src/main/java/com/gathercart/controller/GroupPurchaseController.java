@@ -6,6 +6,7 @@ import com.gathercart.dto.GroupParticipantResponse;
 import com.gathercart.dto.GroupPurchaseResponse;
 import com.gathercart.dto.JoinGroupRequest;
 import com.gathercart.dto.PageResponse;
+import com.gathercart.dto.SubmitUtrRequest;
 import com.gathercart.dto.UpdatePledgeQuantityRequest;
 import com.gathercart.entity.GroupPurchaseStatus;
 import com.gathercart.entity.User;
@@ -84,12 +85,8 @@ public class GroupPurchaseController {
     ) {
         User user = currentUser.require();
         request.setUserId(user.getId());
-        if (request.getDisplayName() == null || request.getDisplayName().isBlank()) {
-            request.setDisplayName(user.getFullName());
-        }
-        if (request.getPhone() == null || request.getPhone().isBlank()) {
-            request.setPhone(user.getPhone() != null && !user.getPhone().isBlank() ? user.getPhone() : "+919876543210");
-        }
+        request.setDisplayName(user.getFullName());
+        request.setPhone(user.getPhone() != null && !user.getPhone().isBlank() ? user.getPhone() : "+919876543210");
 
         GroupParticipantResponse response = groupPurchaseService.joinGroup(id, request);
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -113,6 +110,25 @@ public class GroupPurchaseController {
         User user = currentUser.require();
         groupPurchaseService.cancelParticipation(participantId, user.getId());
         return ResponseEntity.ok(ApiResponse.success(null, "Pledge cancelled successfully"));
+    }
+
+    @GetMapping("/pledges/{participantId}")
+    public ResponseEntity<ApiResponse<GroupParticipantResponse>> getPledgeById(@PathVariable Long participantId) {
+        User user = currentUser.require();
+        GroupParticipantResponse response = groupPurchaseService.getParticipantById(participantId, user.getId());
+        return ResponseEntity.ok(ApiResponse.success(response, "Pledge retrieved successfully"));
+    }
+
+    @PostMapping("/pledges/{participantId}/pay")
+    public ResponseEntity<ApiResponse<GroupParticipantResponse>> submitPledgePayment(
+            @PathVariable Long participantId,
+            @Valid @RequestBody SubmitUtrRequest request
+    ) {
+        User user = currentUser.require();
+        GroupParticipantResponse response = groupPurchaseService.submitPledgePayment(
+                participantId, user.getId(), request.getUtrReference()
+        );
+        return ResponseEntity.ok(ApiResponse.success(response, "Pledge payment UTR verified successfully"));
     }
 
     @PostMapping

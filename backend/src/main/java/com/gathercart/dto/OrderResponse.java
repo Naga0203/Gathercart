@@ -30,6 +30,9 @@ public class OrderResponse {
     private BigDecimal finalTotal;
     private String paymentMethod;
     private String paymentStatus;
+    private String utrReference;
+    private String pickupPin;
+    private LocalDateTime paidAt;
     private BigDecimal cancellationFee;
     private BigDecimal refundAmount;
     private String cancellationReason;

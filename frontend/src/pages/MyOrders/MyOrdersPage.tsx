@@ -25,12 +25,16 @@ import {
   Skeleton,
   EmptyState,
   Alert,
+  ConfirmDialog,
+  Modal,
+  QuantitySelector,
 } from '../../components/common';
 import { batchService } from '../../services/batchService';
 import { orderService } from '../../services/orderService';
 import { CancelOrderModal } from '../../components/orders/CancelOrderModal';
 import { useAuth } from '../../features/auth/useAuth';
 import { openWhatsAppShare } from '../../utils/whatsapp';
+import { getApiErrorMessage } from '../../utils/apiError';
 import type { BatchParticipant } from '../../types/batch';
 import type { Order } from '../../types/order';
 
@@ -42,22 +46,34 @@ export const MyOrdersPage: React.FC = () => {
   const [pledges, setPledges] = useState<BatchParticipant[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
+  const [cancelPledgeTarget, setCancelPledgeTarget] = useState<BatchParticipant | null>(null);
+  const [modifyPledgeTarget, setModifyPledgeTarget] = useState<BatchParticipant | null>(null);
+  const [modifyQty, setModifyQty] = useState<number>(1);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(() => isAuthenticated);
   const [error, setError] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
 
   const loadData = useCallback(async () => {
     try {
-      const [pledgeData, orderData] = await Promise.all([
-        batchService.getMyPledges().catch(() => []),
-        orderService.getUserOrders().catch(() => []),
+      const [pledgeRes, orderRes] = await Promise.allSettled([
+        batchService.getMyPledges(),
+        orderService.getUserOrders(),
       ]);
-      setPledges(pledgeData);
-      setOrders(orderData);
-      setError(null);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to retrieve your orders';
-      setError(msg);
+
+      if (pledgeRes.status === 'fulfilled') setPledges(pledgeRes.value);
+      if (orderRes.status === 'fulfilled') setOrders(orderRes.value);
+
+      if (pledgeRes.status === 'rejected' && orderRes.status === 'rejected') {
+        setError(getApiErrorMessage(orderRes.reason, 'Failed to retrieve your orders and pledges'));
+      } else if (pledgeRes.status === 'rejected') {
+        setError(getApiErrorMessage(pledgeRes.reason, 'Failed to retrieve your group pledges'));
+      } else if (orderRes.status === 'rejected') {
+        setError(getApiErrorMessage(orderRes.reason, 'Failed to retrieve your direct orders'));
+      } else {
+        setError(null);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -71,19 +87,23 @@ export const MyOrdersPage: React.FC = () => {
 
     const fetchPledges = async () => {
       try {
-        const [pledgeData, orderData] = await Promise.all([
-          batchService.getMyPledges().catch(() => []),
-          orderService.getUserOrders().catch(() => []),
+        const [pledgeRes, orderRes] = await Promise.allSettled([
+          batchService.getMyPledges(),
+          orderService.getUserOrders(),
         ]);
-        if (!ignore) {
-          setPledges(pledgeData);
-          setOrders(orderData);
+        if (ignore) return;
+
+        if (pledgeRes.status === 'fulfilled') setPledges(pledgeRes.value);
+        if (orderRes.status === 'fulfilled') setOrders(orderRes.value);
+
+        if (pledgeRes.status === 'rejected' && orderRes.status === 'rejected') {
+          setError(getApiErrorMessage(orderRes.reason, 'Failed to retrieve your pledges and orders'));
+        } else if (pledgeRes.status === 'rejected') {
+          setError(getApiErrorMessage(pledgeRes.reason, 'Failed to retrieve your group pledges'));
+        } else if (orderRes.status === 'rejected') {
+          setError(getApiErrorMessage(orderRes.reason, 'Failed to retrieve your direct orders'));
+        } else {
           setError(null);
-        }
-      } catch (err: unknown) {
-        if (!ignore) {
-          const msg = err instanceof Error ? err.message : 'Failed to retrieve your pledges and orders';
-          setError(msg);
         }
       } finally {
         if (!ignore) {
@@ -98,47 +118,46 @@ export const MyOrdersPage: React.FC = () => {
     };
   }, [isAuthenticated]);
 
-  const handleCancelPledge = async (participantId: number) => {
-    if (
-      !window.confirm(
-        'Are you sure you want to cancel this pledge? Your reserved wholesale quota will be released back to the circle.'
-      )
-    ) {
-      return;
-    }
-
+  const handleConfirmCancelPledge = async () => {
+    if (!cancelPledgeTarget) return;
+    const participantId = cancelPledgeTarget.id;
     setActionLoadingId(participantId);
+    setModalError(null);
     try {
       await batchService.cancelPledge(participantId);
+      setCancelPledgeTarget(null);
+      setActionSuccess('Pledge cancelled and quota released back to the circle.');
       await loadPledges();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to cancel pledge';
-      alert(msg);
+      setModalError(getApiErrorMessage(err, 'Failed to cancel pledge'));
     } finally {
       setActionLoadingId(null);
     }
   };
 
-  const handleModifyQuantity = async (pledge: BatchParticipant) => {
-    const input = window.prompt(
-      `Update pledge quantity for ${pledge.productName || 'this batch'} (current: ${pledge.quantity}):`,
-      String(pledge.quantity)
-    );
-    if (input === null) return;
+  const handleOpenModifyQuantity = (pledge: BatchParticipant) => {
+    setModifyPledgeTarget(pledge);
+    setModifyQty(pledge.quantity);
+    setModalError(null);
+  };
 
-    const newQty = parseInt(input.trim(), 10);
-    if (isNaN(newQty) || newQty <= 0) {
-      alert('Please enter a valid positive quantity.');
+  const handleConfirmModifyQuantity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modifyPledgeTarget) return;
+    if (modifyQty <= 0 || modifyQty > 25) {
+      setModalError('Please enter a valid quantity between 1 and 25.');
       return;
     }
 
-    setActionLoadingId(pledge.id);
+    setActionLoadingId(modifyPledgeTarget.id);
+    setModalError(null);
     try {
-      await batchService.updatePledgeQuantity(pledge.id, newQty);
+      await batchService.updatePledgeQuantity(modifyPledgeTarget.id, modifyQty);
+      setModifyPledgeTarget(null);
+      setActionSuccess(`Pledge quantity updated to ${modifyQty}.`);
       await loadPledges();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to update pledge quantity';
-      alert(msg);
+      setModalError(getApiErrorMessage(err, 'Failed to update pledge quantity'));
     } finally {
       setActionLoadingId(null);
     }
@@ -165,14 +184,15 @@ export const MyOrdersPage: React.FC = () => {
     .filter((p) => p.status !== 'CANCELLED' && p.status !== 'RELEASED')
     .reduce((sum, p) => sum + (p.savings ? Number(p.savings) : 0), 0);
 
-  const orderSavings = orders.reduce((sum, o) => sum + (o.discountAmount || 0), 0);
+  const activeOrders = orders.filter((o) => o.status !== 'CANCELLED');
+  const orderSavings = activeOrders.reduce((sum, o) => sum + (o.discountAmount || 0), 0);
   const lifetimeSavings = pledgeSavings + orderSavings;
 
-  const activeItemsCount = activePledges.length + orders.filter((o) => o.status !== 'CANCELLED' && o.status !== 'DELIVERED').length;
+  const activeItemsCount = activePledges.length + activeOrders.filter((o) => o.status !== 'DELIVERED').length;
   const totalQuantityPledged = pledges
-    .filter((p) => p.status !== 'CANCELLED')
+    .filter((p) => p.status !== 'CANCELLED' && p.status !== 'RELEASED')
     .reduce((sum, p) => sum + (p.quantity || 0), 0) +
-    orders.reduce((sum, o) => sum + o.items.reduce((iSum, item) => iSum + (item.quantity || 0), 0), 0);
+    activeOrders.reduce((sum, o) => sum + o.items.reduce((iSum, item) => iSum + (item.quantity || 0), 0), 0);
 
   if (!isAuthenticated) {
     return (
@@ -180,7 +200,7 @@ export const MyOrdersPage: React.FC = () => {
         <Breadcrumb items={[{ label: 'My Orders' }]} />
         <EmptyState
           icon={<ShoppingBag className="w-8 h-8 text-slate-400" />}
-          title="Sign in to view your orders &amp; pledges"
+          title="Sign in to view your orders & pledges"
           description="Log in to monitor community batch milestone quotas, view payment links, and manage your reserved portions."
           actionLabel="Sign In to Your Account"
           onAction={() => navigate('/login')}
@@ -295,6 +315,12 @@ export const MyOrdersPage: React.FC = () => {
           <span className="text-[10px] text-slate-400 font-semibold">{cancelledPledges.length}</span>
         </button>
       </div>
+
+      {actionSuccess && (
+        <Alert variant="success" onDismiss={() => setActionSuccess(null)}>
+          {actionSuccess}
+        </Alert>
+      )}
 
       {/* Error Alert */}
       {error && (
@@ -460,6 +486,14 @@ export const MyOrdersPage: React.FC = () => {
                       >
                         Cancel Order
                       </Button>
+                    )}
+
+                    {(order.paymentStatus === 'VERIFIED' || order.paymentStatus === 'PAID') && (
+                      <Link to={`/orders/${order.id}/pickup-token`}>
+                        <Button variant="primary" size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+                          View Pickup Pass
+                        </Button>
+                      </Link>
                     )}
 
                     <Link to={`/orders/${order.id}`}>
@@ -690,7 +724,10 @@ export const MyOrdersPage: React.FC = () => {
                           <button
                             type="button"
                             disabled={actionLoadingId === pledge.id}
-                            onClick={() => handleCancelPledge(pledge.id)}
+                            onClick={() => {
+                              setModalError(null);
+                              setCancelPledgeTarget(pledge);
+                            }}
                             className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -700,7 +737,7 @@ export const MyOrdersPage: React.FC = () => {
                           <button
                             type="button"
                             disabled={actionLoadingId === pledge.id}
-                            onClick={() => handleModifyQuantity(pledge)}
+                            onClick={() => handleOpenModifyQuantity(pledge)}
                             className="text-xs text-slate-600 hover:text-slate-900 dark:text-slate-400 font-semibold flex items-center gap-1 disabled:opacity-50"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -724,19 +761,29 @@ export const MyOrdersPage: React.FC = () => {
                       </Button>
 
                       {isPaymentPending && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          rightIcon={<ArrowRight className="w-4 h-4" />}
-                          className="bg-emerald-700 hover:bg-emerald-800"
-                          onClick={() => {
-                            alert(
-                              `Simulating UPI payment request for ₹${pledge.totalAmount} to Madhapur Buying Circle, Hyderabad.`
-                            );
-                          }}
-                        >
-                          Pay ₹{pledge.totalAmount.toLocaleString('en-IN')} via UPI →
-                        </Button>
+                        <Link to={`/orders/${pledge.id}?type=pledge`}>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            rightIcon={<ArrowRight className="w-4 h-4" />}
+                            className="bg-emerald-700 hover:bg-emerald-800"
+                          >
+                            Pay ₹{pledge.totalAmount.toLocaleString('en-IN')} via UPI
+                          </Button>
+                        </Link>
+                      )}
+
+                      {isPaid && (
+                        <Link to={`/orders/${pledge.id}/pickup-token?type=pledge`}>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            rightIcon={<ArrowRight className="w-4 h-4" />}
+                            className="bg-emerald-700 hover:bg-emerald-800"
+                          >
+                            View Pickup Pass
+                          </Button>
+                        </Link>
                       )}
 
                       <Link to={`/offers/${pledge.productId ?? pledge.groupPurchaseId}`}>
@@ -789,6 +836,81 @@ export const MyOrdersPage: React.FC = () => {
           }}
         />
       )}
+
+      {/* Cancel Pledge Confirm Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(cancelPledgeTarget)}
+        onClose={() => { if (!actionLoadingId) setCancelPledgeTarget(null); }}
+        onConfirm={handleConfirmCancelPledge}
+        title="Cancel Group Pledge?"
+        message={
+          <div className="space-y-2">
+            {modalError && (
+              <Alert variant="error" className="text-xs">
+                {modalError}
+              </Alert>
+            )}
+            <p>
+              Are you sure you want to cancel your pledge for{' '}
+              <strong>{cancelPledgeTarget?.productName || `Batch #${cancelPledgeTarget?.batchCode}`}</strong>?
+              Your reserved wholesale quota will be released back to the circle.
+            </p>
+          </div>
+        }
+        confirmLabel="Cancel Pledge"
+        cancelLabel="Keep Pledge"
+        variant="danger"
+        isLoading={Boolean(cancelPledgeTarget && actionLoadingId === cancelPledgeTarget.id)}
+      />
+
+      {/* Modify Pledge Quantity Modal */}
+      <Modal
+        isOpen={Boolean(modifyPledgeTarget)}
+        onClose={() => { if (!actionLoadingId) setModifyPledgeTarget(null); }}
+        title="Update Pledge Quantity"
+        subtitle={modifyPledgeTarget?.productName || `Batch #${modifyPledgeTarget?.batchCode}`}
+        maxWidth="sm"
+      >
+        <form onSubmit={handleConfirmModifyQuantity} className="space-y-4">
+          {modalError && (
+            <Alert variant="error" className="text-xs" onDismiss={() => setModalError(null)}>
+              {modalError}
+            </Alert>
+          )}
+          <div className="flex items-center justify-between bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+            <div className="text-xs">
+              <div className="font-bold text-slate-800 dark:text-slate-200">Select Quantity</div>
+              <div className="text-slate-500">Current: {modifyPledgeTarget?.quantity} units</div>
+            </div>
+            <QuantitySelector
+              value={modifyQty}
+              onChange={setModifyQty}
+              min={1}
+              max={25}
+              unit="units"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModifyPledgeTarget(null)}
+              disabled={Boolean(actionLoadingId)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              isLoading={Boolean(modifyPledgeTarget && actionLoadingId === modifyPledgeTarget.id)}
+            >
+              Save Quantity
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

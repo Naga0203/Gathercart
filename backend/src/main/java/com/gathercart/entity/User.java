@@ -35,6 +35,9 @@ public class User extends BaseEntity {
     @Column(name = "cluster_id")
     private Long clusterId;
 
+    @Column(name = "handover_preference", length = 100)
+    private String handoverPreference;
+
     @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "role", nullable = false, length = 20)

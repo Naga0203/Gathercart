@@ -32,6 +32,7 @@ import { categoryService } from '../../services/categoryService';
 import { batchService } from '../../services/batchService';
 import { poolSuggestionService } from '../../services/poolSuggestionService';
 import { useAuth } from '../../features/auth/useAuth';
+import { getApiErrorMessage } from '../../utils/apiError';
 import type { ProductSummary, Category, ProductQueryParams } from '../../types/product';
 import type { BatchResponse } from '../../types/batch';
 import type { PagedResponse } from '../../types/api';
@@ -141,8 +142,7 @@ export const HomePage: React.FC = () => {
         setProductsPage(result);
         setError(null);
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Unable to connect to product service';
-        setError(message);
+        setError(getApiErrorMessage(err, 'Unable to connect to product service'));
       } finally {
         setIsLoading(false);
       }
@@ -177,8 +177,7 @@ export const HomePage: React.FC = () => {
         }
       } catch (err: unknown) {
         if (!ignore) {
-          const message = err instanceof Error ? err.message : 'Unable to connect to product service';
-          setError(message);
+          setError(getApiErrorMessage(err, 'Unable to connect to product service'));
         }
       } finally {
         if (!ignore) {
@@ -240,11 +239,7 @@ export const HomePage: React.FC = () => {
       setSuggestNotes('');
       setIsSuggestModalOpen(false);
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { message?: string } } };
-      setSuggestError(
-        axiosErr.response?.data?.message ||
-          (err instanceof Error ? err.message : 'Unable to submit suggestion right now.')
-      );
+      setSuggestError(getApiErrorMessage(err, 'Unable to submit suggestion right now.'));
     } finally {
       setIsSuggestSubmitting(false);
     }

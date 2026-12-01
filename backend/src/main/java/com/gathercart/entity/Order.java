@@ -74,6 +74,15 @@ public class Order extends BaseEntity {
     @Builder.Default
     private String paymentStatus = "PENDING";
 
+    @Column(name = "utr_reference", length = 30)
+    private String utrReference;
+
+    @Column(name = "pickup_pin", length = 20)
+    private String pickupPin;
+
+    @Column(name = "paid_at")
+    private java.time.LocalDateTime paidAt;
+
     @Column(name = "cancelled_at")
     private java.time.LocalDateTime cancelledAt;
 

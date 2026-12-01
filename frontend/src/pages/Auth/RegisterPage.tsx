@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Input, Button, Card, Badge, Alert } from '../../components/common';
 import { useAuth } from '../../features/auth/useAuth';
+import { getApiErrorMessage } from '../../utils/apiError';
 
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
@@ -17,13 +18,13 @@ export const RegisterPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'register' | 'login'>('register');
   const [handoverPreference, setHandoverPreference] = useState<'COMMUNITY_PICKUP' | 'GUARD_DESK'>('COMMUNITY_PICKUP');
-  const [agreed, setAgreed] = useState(true);
+  const [agreed, setAgreed] = useState(false);
 
-  const [fullName, setFullName] = useState('Ananya Sharma');
-  const [phone, setPhone] = useState('+919876543210');
-  const [email, setEmail] = useState('ananya.sharma@example.com');
-  const [password, setPassword] = useState('secretPassword123');
-  const [addressLine1, setAddressLine1] = useState('Flat 402, Lotus Residency');
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [addressLine1, setAddressLine1] = useState('');
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -43,6 +44,26 @@ export const RegisterPage: React.FC = () => {
 
     try {
       if (activeTab === 'register') {
+        if (fullName.trim().length < 2) {
+          setError('Full name must be at least 2 characters.');
+          setIsSubmitting(false);
+          return;
+        }
+        if (!/^\+?[0-9\s-]{10,20}$/.test(phone.trim())) {
+          setError('Please enter a valid 10 to 20 digit mobile number.');
+          setIsSubmitting(false);
+          return;
+        }
+        if (password.length < 8) {
+          setError('Password must be at least 8 characters.');
+          setIsSubmitting(false);
+          return;
+        }
+        if (!addressLine1.trim()) {
+          setError('Delivery & apartment address is required.');
+          setIsSubmitting(false);
+          return;
+        }
         if (!agreed) {
           setError('Please agree to the terms to create your account.');
           setIsSubmitting(false);
@@ -68,14 +89,12 @@ export const RegisterPage: React.FC = () => {
       }
       navigate(from, { replace: true });
     } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'response' in err) {
-        const axiosErr = err as { response?: { data?: { message?: string } } };
-        setError(axiosErr.response?.data?.message || (activeTab === 'register' ? 'Registration failed.' : 'Invalid email or password.'));
-      } else if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError('An unexpected error occurred. Please try again.');
-      }
+      setError(
+        getApiErrorMessage(
+          err,
+          activeTab === 'register' ? 'Registration failed.' : 'Invalid email or password.'
+        )
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -405,7 +424,7 @@ export const RegisterPage: React.FC = () => {
                 size="lg"
                 rightIcon={<ArrowRight className="w-4 h-4" />}
                 className="w-full mt-4"
-                disabled={isSubmitting}
+                isLoading={isSubmitting}
                 type="submit"
               >
                 {isSubmitting

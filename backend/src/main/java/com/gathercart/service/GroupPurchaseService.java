@@ -6,6 +6,7 @@ import com.gathercart.dto.GroupPurchaseResponse;
 import com.gathercart.dto.JoinGroupRequest;
 import com.gathercart.dto.PageResponse;
 import com.gathercart.dto.ProductSummaryResponse;
+import com.gathercart.dto.SubmitUtrRequest;
 import com.gathercart.entity.GroupParticipant;
 import com.gathercart.entity.GroupParticipantStatus;
 import com.gathercart.entity.GroupPurchase;
@@ -32,7 +33,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Random;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -45,7 +47,6 @@ public class GroupPurchaseService {
     private final GroupParticipantRepository groupParticipantRepository;
     private final ProductRepository productRepository;
     private final PricingCalculationService pricingCalculationService;
-    private final Random random = new Random();
 
     @Transactional
     public GroupPurchaseResponse createGroupPurchase(CreateGroupPurchaseRequest request) {
@@ -55,8 +56,7 @@ public class GroupPurchaseService {
                 .orElseThrow(
                         () -> new ResourceNotFoundException("Product not found with ID: " + request.getProductId()));
 
-        String batchCode = "GP-" + String.format("%04d", random.nextInt(10000)) + "-"
-                + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+        String batchCode = "GP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
 
         GroupPurchase groupPurchase = GroupPurchase.builder()
                 .batchCode(batchCode)
@@ -98,34 +98,57 @@ public class GroupPurchaseService {
             }
         }
 
+        String lowerTextFilter = (filter != null && !filter.isBlank() && effectiveStatus == null)
+                ? filter.trim().toLowerCase()
+                : null;
+
         Page<GroupPurchase> page;
-        if (effectiveStatus != null) {
+        if (categoryId != null || lowerTextFilter != null) {
+            final GroupPurchaseStatus statusFilter = effectiveStatus;
+            org.springframework.data.jpa.domain.Specification<GroupPurchase> spec = (root, query, cb) -> {
+                var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
+                if (statusFilter != null) {
+                    predicates.add(cb.equal(root.get("status"), statusFilter));
+                }
+                if (categoryId != null) {
+                    predicates.add(cb.equal(root.get("product").get("category").get("id"), categoryId));
+                }
+                if (lowerTextFilter != null) {
+                    String pattern = "%" + lowerTextFilter + "%";
+                    predicates.add(cb.or(
+                            cb.like(cb.lower(root.get("product").get("name")), pattern),
+                            cb.like(cb.lower(root.get("clusterName")), pattern),
+                            cb.like(cb.lower(root.get("batchCode")), pattern)
+                    ));
+                }
+                return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
+            };
+            page = groupPurchaseRepository.findAll(spec, pageable);
+        } else if (effectiveStatus != null) {
             page = groupPurchaseRepository.findByStatus(effectiveStatus, pageable);
         } else {
             page = groupPurchaseRepository.findAll(pageable);
         }
 
         List<GroupPurchase> list = page.getContent();
-        if (categoryId != null) {
-            list = list.stream()
-                    .filter(gp -> gp.getProduct() != null &&
-                            gp.getProduct().getCategory() != null &&
-                            categoryId.equals(gp.getProduct().getCategory().getId()))
-                    .collect(Collectors.toList());
-        }
 
-        if (filter != null && !filter.isBlank() && effectiveStatus == null) {
-            String lowerFilter = filter.trim().toLowerCase();
-            list = list.stream()
-                    .filter(gp -> (gp.getProduct() != null && gp.getProduct().getName() != null
-                            && gp.getProduct().getName().toLowerCase().contains(lowerFilter)) ||
-                            (gp.getClusterName() != null && gp.getClusterName().toLowerCase().contains(lowerFilter)) ||
-                            (gp.getBatchCode() != null && gp.getBatchCode().toLowerCase().contains(lowerFilter)))
-                    .collect(Collectors.toList());
-        }
+        List<Long> batchIds = list.stream()
+                .map(GroupPurchase::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+        Map<Long, List<GroupParticipant>> participantsByBatch = batchIds.isEmpty()
+                ? Collections.emptyMap()
+                : groupParticipantRepository.findByGroupPurchaseIdInAndStatusInOrderByPledgedAtDesc(
+                        batchIds,
+                        List.of(GroupParticipantStatus.ACTIVE, GroupParticipantStatus.PAYMENT_PENDING,
+                                GroupParticipantStatus.PAID))
+                        .stream()
+                        .filter(p -> p.getGroupPurchase() != null && p.getGroupPurchase().getId() != null)
+                        .collect(Collectors.groupingBy(p -> p.getGroupPurchase().getId()));
 
         List<GroupPurchaseResponse> responses = list.stream()
-                .map(this::mapToGroupPurchaseResponse)
+                .map(gp -> mapToGroupPurchaseResponse(gp,
+                        participantsByBatch.getOrDefault(gp.getId(), Collections.emptyList())))
                 .collect(Collectors.toList());
 
         return PageResponse.from(page, responses);
@@ -148,10 +171,12 @@ public class GroupPurchaseService {
             return mapToGroupPurchaseResponse(activeList.get(0));
         }
 
-        // Auto-provision an OPEN batch for active products so group reservations are never blocked
+        // Auto-provision an OPEN batch for active products so group reservations are
+        // never blocked
         if (Boolean.TRUE.equals(product.getIsActive())) {
+            String autoCode = "HYD-" + product.getId() + "-" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
             GroupPurchase autoBatch = GroupPurchase.builder()
-                    .batchCode("HYD-" + String.format("%03d", product.getId() * 100 + 1))
+                    .batchCode(autoCode)
                     .product(product)
                     .clusterName("Madhapur, Hyderabad")
                     .targetQuantity(25)
@@ -195,15 +220,18 @@ public class GroupPurchaseService {
             throw new BusinessException("User ID is required for joining a group purchase");
         }
 
-        // Duplicate active pledge validation
-        boolean duplicatePhone = groupParticipantRepository.findByGroupPurchaseIdAndPhoneAndStatus(
-                groupPurchaseId, request.getPhone(), GroupParticipantStatus.ACTIVE).isPresent();
-        boolean duplicateUser = request.getUserId() != null
-                && groupParticipantRepository.findByGroupPurchaseIdAndUserIdAndStatus(
-                        groupPurchaseId, request.getUserId(), GroupParticipantStatus.ACTIVE).isPresent();
-        if (duplicatePhone || duplicateUser) {
-            throw new BusinessException(
-                    "You already have an active pledge in this group. Please update your existing pledge.");
+        // Duplicate non-cancelled pledge validation (ACTIVE, PAYMENT_PENDING, or PAID)
+        for (GroupParticipantStatus activeStatus : List.of(
+                GroupParticipantStatus.ACTIVE, GroupParticipantStatus.PAYMENT_PENDING, GroupParticipantStatus.PAID)) {
+            boolean duplicatePhone = groupParticipantRepository.findByGroupPurchaseIdAndPhoneAndStatus(
+                    groupPurchaseId, request.getPhone(), activeStatus).isPresent();
+            boolean duplicateUser = request.getUserId() != null
+                    && groupParticipantRepository.findByGroupPurchaseIdAndUserIdAndStatus(
+                            groupPurchaseId, request.getUserId(), activeStatus).isPresent();
+            if (duplicatePhone || duplicateUser) {
+                throw new BusinessException(
+                        "You already have an active pledge in this group. Please update your existing pledge.");
+            }
         }
 
         // Household limit validation
@@ -224,9 +252,7 @@ public class GroupPurchaseService {
 
         // Authoritative calculations
         Product product = groupPurchase.getProduct();
-        BigDecimal unitPrice = (request.getQuantity() >= 5)
-                ? pricingCalculationService.calculateEffectiveUnitPrice(product.getMrp(), product.getVendorCostPrice(), request.getQuantity())
-                : product.getGroupPrice();
+        BigDecimal unitPrice = calculatePledgeUnitPrice(product, request.getQuantity());
         BigDecimal totalAmount = unitPrice.multiply(BigDecimal.valueOf(request.getQuantity()));
         BigDecimal mrpTotal = product.getMrp().multiply(BigDecimal.valueOf(request.getQuantity()));
         BigDecimal savings = mrpTotal.subtract(totalAmount);
@@ -236,7 +262,8 @@ public class GroupPurchaseService {
         String firstWord = productName.trim().split("\\s+")[0].replaceAll("[^a-zA-Z0-9]", "").toUpperCase();
         if (firstWord.isEmpty())
             firstWord = "PROD";
-        String commitmentCode = "NB-CMT-" + String.format("%04d", random.nextInt(10000)) + "-" + firstWord;
+        String commitmentCode = "NB-CMT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase() + "-"
+                + firstWord;
 
         GroupParticipant participant = GroupParticipant.builder()
                 .commitmentCode(commitmentCode)
@@ -310,8 +337,10 @@ public class GroupPurchaseService {
                 .orElseThrow(
                         () -> new ResourceNotFoundException("Group participant not found with ID: " + participantId));
 
-        if (requestingUserId != null && participant.getUserId() != null && !participant.getUserId().equals(requestingUserId)) {
-            throw new org.springframework.security.access.AccessDeniedException("You do not have permission to modify this pledge");
+        if (requestingUserId != null && participant.getUserId() != null
+                && !participant.getUserId().equals(requestingUserId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "You do not have permission to modify this pledge");
         }
 
         final Long groupPurchaseId = participant.getGroupPurchase().getId();
@@ -351,9 +380,7 @@ public class GroupPurchaseService {
             participant.setQuantity(newQuantity);
 
             Product product = groupPurchase.getProduct();
-            BigDecimal unitPrice = (pricingCalculationService != null && newQuantity >= 5)
-                    ? pricingCalculationService.calculateEffectiveUnitPrice(product.getMrp(), product.getVendorCostPrice(), newQuantity)
-                    : product.getGroupPrice();
+            BigDecimal unitPrice = calculatePledgeUnitPrice(product, newQuantity);
             participant.setUnitPrice(unitPrice);
             participant.setTotalAmount(unitPrice.multiply(BigDecimal.valueOf(newQuantity)));
             participant.setMrpTotal(product.getMrp().multiply(BigDecimal.valueOf(newQuantity)));
@@ -400,8 +427,10 @@ public class GroupPurchaseService {
                 .orElseThrow(
                         () -> new ResourceNotFoundException("Group participant not found with ID: " + participantId));
 
-        if (requestingUserId != null && participant.getUserId() != null && !participant.getUserId().equals(requestingUserId)) {
-            throw new org.springframework.security.access.AccessDeniedException("You do not have permission to cancel this pledge");
+        if (requestingUserId != null && participant.getUserId() != null
+                && !participant.getUserId().equals(requestingUserId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "You do not have permission to cancel this pledge");
         }
 
         final Long groupPurchaseId = participant.getGroupPurchase().getId();
@@ -458,30 +487,84 @@ public class GroupPurchaseService {
                         () -> new ResourceNotFoundException("Group purchase not found with ID: " + groupPurchaseId));
 
         List<GroupParticipant> list;
-        if (groupPurchase.getParticipants() != null && !groupPurchase.getParticipants().isEmpty()) {
+        if (groupPurchase.getParticipants() != null
+                && org.hibernate.Hibernate.isInitialized(groupPurchase.getParticipants())
+                && !groupPurchase.getParticipants().isEmpty()) {
             list = groupPurchase.getParticipants().stream()
+                    .filter(p -> p.getStatus() != GroupParticipantStatus.CANCELLED)
                     .sorted(Comparator.comparing(GroupParticipant::getPledgedAt,
                             Comparator.nullsLast(Comparator.reverseOrder())))
                     .collect(Collectors.toList());
         } else {
-            List<GroupParticipant> active = groupParticipantRepository
-                    .findByGroupPurchaseIdAndStatusOrderByPledgedAtDesc(groupPurchaseId, GroupParticipantStatus.ACTIVE);
-            List<GroupParticipant> pending = groupParticipantRepository
-                    .findByGroupPurchaseIdAndStatusOrderByPledgedAtDesc(groupPurchaseId,
-                            GroupParticipantStatus.PAYMENT_PENDING);
-            List<GroupParticipant> combined = new ArrayList<>(active);
-            combined.addAll(pending);
-            combined.sort(Comparator.comparing(GroupParticipant::getPledgedAt,
-                    Comparator.nullsLast(Comparator.reverseOrder())));
-            list = combined;
+            list = groupParticipantRepository.findByGroupPurchaseIdInAndStatusInOrderByPledgedAtDesc(
+                    List.of(groupPurchaseId),
+                    List.of(GroupParticipantStatus.ACTIVE, GroupParticipantStatus.PAYMENT_PENDING,
+                            GroupParticipantStatus.PAID));
         }
 
         return list.stream()
-                .map(this::mapToParticipantResponse)
+                .map(this::mapToPublicParticipantResponse)
                 .collect(Collectors.toList());
     }
 
+    @Transactional(readOnly = true)
+    public GroupParticipantResponse getParticipantById(Long participantId, Long userId) {
+        GroupParticipant participant = groupParticipantRepository.findById(participantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Pledge not found with ID: " + participantId));
+        if (participant.getUserId() == null || !participant.getUserId().equals(userId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "You are not authorized to view this pledge");
+        }
+        return mapToParticipantResponse(participant);
+    }
+
+    @Transactional
+    public GroupParticipantResponse submitPledgePayment(Long participantId, Long userId, String utrReference) {
+        GroupParticipant participant = groupParticipantRepository.findByIdWithLock(participantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Pledge not found with ID: " + participantId));
+        if (participant.getUserId() == null || !participant.getUserId().equals(userId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "You are not authorized to pay for this pledge");
+        }
+        if (participant.getStatus() == GroupParticipantStatus.PAID) {
+            throw new BusinessException("Payment has already been verified for this pledge");
+        }
+        if (participant.getStatus() != GroupParticipantStatus.PAYMENT_PENDING) {
+            throw new BusinessException("Payment is only open once the batch reaches its target quota");
+        }
+        if (participant.getPaymentDueAt() != null && LocalDateTime.now().isAfter(participant.getPaymentDueAt())) {
+            throw new BusinessException("Payment window has expired for this pledge");
+        }
+
+        String cleanedUtr = SubmitUtrRequest.normalizeAndValidate(utrReference);
+        participant.setUtrReference(cleanedUtr);
+        participant.setStatus(GroupParticipantStatus.PAID);
+        participant.setPaidAt(LocalDateTime.now());
+        if (participant.getPickupPin() == null || participant.getPickupPin().isBlank()) {
+            participant.setPickupPin(SubmitUtrRequest.generatePickupPin());
+        }
+
+        participant = groupParticipantRepository.save(participant);
+        log.info("Pledge {} payment UTR {} verified for user {}", participantId, cleanedUtr, userId);
+        return mapToParticipantResponse(participant);
+    }
+
+    private BigDecimal calculatePledgeUnitPrice(Product product, int quantity) {
+        BigDecimal groupPrice = product.getGroupPrice();
+        if (pricingCalculationService == null || quantity < 5) {
+            return groupPrice;
+        }
+        BigDecimal volumePrice = pricingCalculationService.calculateEffectiveUnitPrice(
+                product.getMrp(), product.getVendorCostPrice(), quantity);
+        return groupPrice != null ? volumePrice.min(groupPrice) : volumePrice;
+    }
+
     public GroupPurchaseResponse mapToGroupPurchaseResponse(GroupPurchase gp) {
+        return mapToGroupPurchaseResponse(gp, null);
+    }
+
+    private GroupPurchaseResponse mapToGroupPurchaseResponse(GroupPurchase gp,
+            List<GroupParticipant> prefetchedParticipants) {
         if (gp == null)
             return null;
 
@@ -491,23 +574,30 @@ public class GroupPurchaseService {
         int progressPercent = target > 0 ? (current * 100) / target : 0;
 
         List<GroupParticipant> nonCancelled;
-        if (gp.getParticipants() != null && !gp.getParticipants().isEmpty()) {
+        if (prefetchedParticipants != null) {
+            nonCancelled = (!prefetchedParticipants.isEmpty()
+                    || !org.hibernate.Hibernate.isInitialized(gp.getParticipants())
+                    || gp.getParticipants() == null
+                    || gp.getParticipants().isEmpty())
+                            ? prefetchedParticipants
+                            : gp.getParticipants().stream()
+                                    .filter(p -> p.getStatus() != GroupParticipantStatus.CANCELLED)
+                                    .sorted(Comparator.comparing(GroupParticipant::getPledgedAt,
+                                            Comparator.nullsLast(Comparator.reverseOrder())))
+                                    .collect(Collectors.toList());
+        } else if (gp.getParticipants() != null
+                && org.hibernate.Hibernate.isInitialized(gp.getParticipants())
+                && !gp.getParticipants().isEmpty()) {
             nonCancelled = gp.getParticipants().stream()
                     .filter(p -> p.getStatus() != GroupParticipantStatus.CANCELLED)
                     .sorted(Comparator.comparing(GroupParticipant::getPledgedAt,
                             Comparator.nullsLast(Comparator.reverseOrder())))
                     .collect(Collectors.toList());
         } else if (gp.getId() != null) {
-            List<GroupParticipant> active = groupParticipantRepository
-                    .findByGroupPurchaseIdAndStatusOrderByPledgedAtDesc(gp.getId(), GroupParticipantStatus.ACTIVE);
-            List<GroupParticipant> pending = groupParticipantRepository
-                    .findByGroupPurchaseIdAndStatusOrderByPledgedAtDesc(gp.getId(),
-                            GroupParticipantStatus.PAYMENT_PENDING);
-            List<GroupParticipant> combined = new ArrayList<>(active);
-            combined.addAll(pending);
-            combined.sort(Comparator.comparing(GroupParticipant::getPledgedAt,
-                    Comparator.nullsLast(Comparator.reverseOrder())));
-            nonCancelled = combined;
+            nonCancelled = groupParticipantRepository.findByGroupPurchaseIdInAndStatusInOrderByPledgedAtDesc(
+                    List.of(gp.getId()),
+                    List.of(GroupParticipantStatus.ACTIVE, GroupParticipantStatus.PAYMENT_PENDING,
+                            GroupParticipantStatus.PAID));
         } else {
             nonCancelled = Collections.emptyList();
         }
@@ -515,7 +605,7 @@ public class GroupPurchaseService {
         int totalParticipants = nonCancelled.size();
         List<GroupParticipantResponse> recent = nonCancelled.stream()
                 .limit(5)
-                .map(this::mapToParticipantResponse)
+                .map(this::mapToPublicParticipantResponse)
                 .collect(Collectors.toList());
 
         return GroupPurchaseResponse.builder()
@@ -539,6 +629,17 @@ public class GroupPurchaseService {
                 .totalParticipants(totalParticipants)
                 .recentParticipants(recent)
                 .build();
+    }
+
+    private GroupParticipantResponse mapToPublicParticipantResponse(GroupParticipant participant) {
+        GroupParticipantResponse response = mapToParticipantResponse(participant);
+        if (response != null) {
+            // Strip owner-sensitive settlement and pickup credentials from public endpoints
+            response.setCommitmentCode(null);
+            response.setUtrReference(null);
+            response.setPickupPin(null);
+        }
+        return response;
     }
 
     public GroupParticipantResponse mapToParticipantResponse(GroupParticipant participant) {
@@ -574,6 +675,9 @@ public class GroupPurchaseService {
                 .savings(participant.getSavings())
                 .status(participant.getStatus())
                 .pledgedAt(participant.getPledgedAt())
+                .paidAt(participant.getPaidAt())
+                .utrReference(participant.getUtrReference())
+                .pickupPin(participant.getPickupPin())
                 .timeAgo(formatTimeAgo(participant.getPledgedAt()))
                 .isCurrentUser(false)
                 .productName(productName)
